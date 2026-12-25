@@ -91,7 +91,9 @@ fi
 iso_prefix="$work/homebrew"
 git clone --local --no-hardlinks --quiet "$host_brew_repo" "$iso_prefix"
 if [ -d "$host_brew_repo/Library/Homebrew/vendor" ]; then
-  rm -rf "$iso_prefix/Library/Homebrew/vendor"
+  if [ -e "$iso_prefix/Library/Homebrew/vendor" ]; then
+    mv "$iso_prefix/Library/Homebrew/vendor" "$work/orig-vendor"
+  fi
   cp -R "$host_brew_repo/Library/Homebrew/vendor" "$iso_prefix/Library/Homebrew/vendor"
 fi
 mkdir -p "$iso_prefix/Cellar" "$iso_prefix/Caskroom" "$iso_prefix/etc" \

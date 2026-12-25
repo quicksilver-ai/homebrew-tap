@@ -38,7 +38,8 @@ class Qpk < Formula
 
   def caveats
     local_qpk = File.expand_path("~/.local/bin/qpk")
-    return unless File.exist?(local_qpk) || File.symlink?(local_qpk)
+    present = File.exist?(local_qpk) || File.symlink?(local_qpk)
+    return unless present
 
     <<~EOS
       A script-installed qpk was detected at #{local_qpk}.
