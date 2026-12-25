@@ -42,10 +42,9 @@ class Qpk < Formula
 
     <<~EOS
       A script-installed qpk was detected at #{local_qpk}.
-      To avoid having two installations on PATH, remove the script copy and its
-      managed files (~/.local/bin/qpk, ~/.local/bin/quickdevice,
-      ~/.local/bin/.qpk-generations, ~/.local/bin/env, ~/.local/bin/env.fish)
-      and remove the ~/.local/bin/env source line from your shell profile if unused.
+      To avoid having two installations on PATH, remove only qpk's own files
+      in ~/.local/bin (~/.local/bin/qpk, ~/.local/bin/quickdevice, and
+      ~/.local/bin/.qpk-generations).
     EOS
   end
 
