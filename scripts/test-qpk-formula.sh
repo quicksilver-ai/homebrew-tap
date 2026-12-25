@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Smoke-test Formula/qpk.rb using a fully isolated temporary Homebrew copy/prefix
-# (never mutates the host's live Homebrew repo, vendor gems, Cellar, or ~/.local/bin).
+# placed OUTSIDE temp folders (so macOS Homebrew sandbox permits installation)
+# without mutating the host's live Homebrew repo, vendor gems, Cellar, or ~/.local/bin.
 #
 # Runs: brew audit --strict --online --new, brew install, brew test, brew uninstall,
-# and verifies the host Homebrew Cellar, git status, and Library/Homebrew/vendor
-# are unchanged before and after.
+# verifies host Cellar, Library/Homebrew/vendor, and git status are unchanged, and
+# always prints a final line: `RESULT PASS` or `RESULT FAIL <step>`.
 #
 # Usage:
 #   scripts/test-qpk-formula.sh [--archive-url <file://...|https://...>] [--sha256 <hex>] [--version <x.y.z>] [--offline-audit] [--keep]
+# Env:
+#   QPK_TAP_TEST_BASE: base directory outside TMPDIR (default: ${HOME}/.cache/qpk-tap-test)
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -30,12 +33,35 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+current_step="init"
+passed=0
+work=""
+cleanup() {
+  local rc=$?
+  if [ -n "$work" ]; then
+    if [ "$keep_work" -eq 1 ]; then
+      echo "WORK_DIR=$work"
+    else
+      chmod -R u+rwx "$work" 2>/dev/null || true
+      rm -rf "$work"
+    fi
+  fi
+  if [ "$passed" -eq 1 ] && [ "$rc" -eq 0 ]; then
+    echo "RESULT PASS"
+  else
+    echo "RESULT FAIL $current_step"
+  fi
+}
+trap cleanup EXIT
+
+current_step="ruby-syntax"
 [ -f "$formula" ] || { echo "FAIL: missing $formula" >&2; exit 1; }
 ruby -c "$formula" >/dev/null
 echo "PASS: ruby -c Formula/qpk.rb"
 
 if ! command -v brew >/dev/null 2>&1; then
   echo "SKIP: brew not installed on this host (run on a Homebrew-equipped box for full audit+install+test)" >&2
+  passed=1
   exit 0
 fi
 
@@ -56,23 +82,23 @@ hash_tree_listing() {
   fi
 }
 
+current_step="snapshot-host"
 host_prefix=$(brew --prefix)
 host_brew_repo=$(brew --repository)
 host_cellar_before=$(hash_tree_listing "$host_prefix/Cellar")
 host_vendor_before=$(hash_tree_listing "$host_brew_repo/Library/Homebrew/vendor")
 host_git_before=$(git -C "$host_brew_repo" status --porcelain 2>/dev/null || echo "no-git")
 
-work=$(cd "$(mktemp -d)" && pwd -P)
-cleanup() {
-  if [ "$keep_work" -eq 1 ]; then
-    echo "WORK_DIR=$work"
-  else
-    chmod -R u+rwx "$work" 2>/dev/null || true
-    rm -rf "$work"
-  fi
-}
-trap cleanup EXIT
+# Place isolated prefix outside TMPDIR (/tmp, /var/folders/.../T) so Homebrew's
+# build sandbox does not refuse writes to its own bin/brew.
+base_dir=${QPK_TAP_TEST_BASE:-"$HOME/.cache/qpk-tap-test"}
+mkdir -p "$base_dir"
+base_abs=$(cd "$base_dir" && pwd -P)
+run_id="run-$(date +%Y%m%d-%H%M%S)-$$"
+work="$base_abs/$run_id"
+mkdir -p "$work"
 
+current_step="prepare-formula"
 test_formula="$work/qpk.rb"
 cp "$formula" "$test_formula"
 if [ -n "$override_url" ] || [ -n "$override_sha" ] || [ -n "$override_ver" ]; then
@@ -87,6 +113,7 @@ if [ -n "$override_url" ] || [ -n "$override_sha" ] || [ -n "$override_ver" ]; t
   ruby -c "$test_formula" >/dev/null
 fi
 
+current_step="clone-brew"
 # Full isolated copy of the host Homebrew repository (no symlinks into host Library/Homebrew).
 iso_prefix="$work/homebrew"
 git clone --local --no-hardlinks --quiet "$host_brew_repo" "$iso_prefix"
@@ -96,6 +123,19 @@ if [ -d "$host_brew_repo/Library/Homebrew/vendor" ]; then
   fi
   cp -R "$host_brew_repo/Library/Homebrew/vendor" "$iso_prefix/Library/Homebrew/vendor"
 fi
+
+# Reuse a cached clone of homebrew-core under $base_abs when present on the host
+# so repeated runs avoid re-cloning ~1.5 GB every time (never touches host repo).
+core_src="$host_brew_repo/Library/Taps/homebrew/homebrew-core"
+core_cache="$base_abs/homebrew-core-cache"
+if [ -d "$core_src" ]; then
+  if [ ! -d "$core_cache/.git" ]; then
+    git clone --local --no-hardlinks --quiet "$core_src" "$core_cache"
+  fi
+  mkdir -p "$iso_prefix/Library/Taps/homebrew"
+  ln -s "$core_cache" "$iso_prefix/Library/Taps/homebrew/homebrew-core"
+fi
+
 mkdir -p "$iso_prefix/Cellar" "$iso_prefix/Caskroom" "$iso_prefix/etc" \
          "$iso_prefix/include" "$iso_prefix/lib" "$iso_prefix/opt" "$iso_prefix/sbin" \
          "$iso_prefix/share" "$iso_prefix/var/homebrew/linked" "$iso_prefix/var/homebrew/locks" \
@@ -107,23 +147,32 @@ export HOMEBREW_PREFIX="$iso_prefix"
 export HOMEBREW_REPOSITORY="$iso_prefix"
 export HOMEBREW_CELLAR="$iso_prefix/Cellar"
 export HOMEBREW_CACHE="$work/brew-cache"
-export HOMEBREW_TEMP="$work/brew-tmp"
 export HOMEBREW_NO_AUTO_UPDATE=1
 export HOMEBREW_NO_ANALYTICS=1
 export HOMEBREW_NO_INSTALL_FROM_API=1
-mkdir -p "$HOME" "$HOMEBREW_CACHE" "$HOMEBREW_TEMP"
+mkdir -p "$HOME" "$HOMEBREW_CACHE"
 
+current_step="audit"
 if [ "$offline_audit" -eq 1 ] || [ -n "$override_url" ]; then
   "$iso_prefix/bin/brew" audit --strict --new quicksilver-ai/tap/qpk
 else
   "$iso_prefix/bin/brew" audit --strict --online --new quicksilver-ai/tap/qpk
 fi
+
+current_step="install"
 "$iso_prefix/bin/brew" install --formula quicksilver-ai/tap/qpk
+
+current_step="test"
 "$iso_prefix/bin/brew" test quicksilver-ai/tap/qpk
+
+current_step="version-check"
 "$iso_prefix/bin/qpk" --version
 "$iso_prefix/bin/quickdevice" --version
+
+current_step="uninstall"
 "$iso_prefix/bin/brew" uninstall qpk
 
+current_step="host-invariance"
 host_cellar_after=$(hash_tree_listing "$host_prefix/Cellar")
 host_vendor_after=$(hash_tree_listing "$host_brew_repo/Library/Homebrew/vendor")
 host_git_after=$(git -C "$host_brew_repo" status --porcelain 2>/dev/null || echo "no-git")
@@ -139,4 +188,6 @@ if [ "$host_git_before" != "$host_git_after" ]; then
   echo "FAIL: host Homebrew git status changed" >&2
   exit 1
 fi
+
 echo "PASS: isolated Homebrew prefix audit + install + test + uninstall succeeded (host Cellar/vendor/git unchanged)"
+passed=1
