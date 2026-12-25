@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Smoke-test Formula/qpk.rb using an isolated temporary Homebrew prefix/cache
-# (never mutates the host's live Homebrew cellar or ~/.local/bin).
+# Smoke-test Formula/qpk.rb using a fully isolated temporary Homebrew copy/prefix
+# (never mutates the host's live Homebrew repo, vendor gems, Cellar, or ~/.local/bin).
 #
 # Runs: brew audit --strict --online --new, brew install, brew test, brew uninstall,
-# and verifies the host Homebrew Cellar directory listing hash is unchanged before/after.
+# and verifies the host Homebrew Cellar, git status, and Library/Homebrew/vendor
+# are unchanged before and after.
 #
 # Usage:
-#   scripts/test-qpk-formula.sh [--archive-url <file://...|https://...>] [--sha256 <hex>] [--version <x.y.z>] [--offline-audit]
+#   scripts/test-qpk-formula.sh [--archive-url <file://...|https://...>] [--sha256 <hex>] [--version <x.y.z>] [--offline-audit] [--keep]
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -17,12 +18,14 @@ override_url=""
 override_sha=""
 override_ver=""
 offline_audit=0
+keep_work=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --archive-url) override_url=${2:?missing --archive-url value}; shift 2 ;;
     --sha256) override_sha=${2:?missing --sha256 value}; shift 2 ;;
     --version) override_ver=${2:?missing --version value}; shift 2 ;;
     --offline-audit) offline_audit=1; shift ;;
+    --keep) keep_work=1; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -36,24 +39,39 @@ if ! command -v brew >/dev/null 2>&1; then
   exit 0
 fi
 
-hash_cellar() {
-  local cellar=$1
-  if [ -d "$cellar" ]; then
-    if command -v shasum >/dev/null 2>&1; then
-      ls -la "$cellar" | shasum -a 256 | awk '{print $1}'
-    else
-      ls -la "$cellar" | sha256sum | awk '{print $1}'
-    fi
+sha256_stdin() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 | awk '{print $1}'
+  else
+    sha256sum | awk '{print $1}'
+  fi
+}
+
+hash_tree_listing() {
+  local dir=$1
+  if [ -d "$dir" ]; then
+    (cd "$dir" && find . -maxdepth 4 -print | LC_ALL=C sort) | sha256_stdin
   else
     echo "missing"
   fi
 }
 
 host_prefix=$(brew --prefix)
-host_cellar_before=$(hash_cellar "$host_prefix/Cellar")
+host_brew_repo=$(brew --repository)
+host_cellar_before=$(hash_tree_listing "$host_prefix/Cellar")
+host_vendor_before=$(hash_tree_listing "$host_brew_repo/Library/Homebrew/vendor")
+host_git_before=$(git -C "$host_brew_repo" status --porcelain 2>/dev/null || echo "no-git")
 
 work=$(cd "$(mktemp -d)" && pwd -P)
-trap 'chmod -R u+rwx "$work" 2>/dev/null || true; rm -rf "$work"' EXIT
+cleanup() {
+  if [ "$keep_work" -eq 1 ]; then
+    echo "WORK_DIR=$work"
+  else
+    chmod -R u+rwx "$work" 2>/dev/null || true
+    rm -rf "$work"
+  fi
+}
+trap cleanup EXIT
 
 test_formula="$work/qpk.rb"
 cp "$formula" "$test_formula"
@@ -69,18 +87,17 @@ if [ -n "$override_url" ] || [ -n "$override_sha" ] || [ -n "$override_ver" ]; t
   ruby -c "$test_formula" >/dev/null
 fi
 
-# Clone a minimal isolated Homebrew prefix using the host brew repository (no global mutation).
-host_brew_repo=$(brew --repository)
+# Full isolated copy of the host Homebrew repository (no symlinks into host Library/Homebrew).
 iso_prefix="$work/homebrew"
-mkdir -p "$iso_prefix/bin" "$iso_prefix/Cellar" "$iso_prefix/Caskroom" "$iso_prefix/etc" \
+git clone --local --no-hardlinks --quiet "$host_brew_repo" "$iso_prefix"
+if [ -d "$host_brew_repo/Library/Homebrew/vendor" ]; then
+  rm -rf "$iso_prefix/Library/Homebrew/vendor"
+  cp -R "$host_brew_repo/Library/Homebrew/vendor" "$iso_prefix/Library/Homebrew/vendor"
+fi
+mkdir -p "$iso_prefix/Cellar" "$iso_prefix/Caskroom" "$iso_prefix/etc" \
          "$iso_prefix/include" "$iso_prefix/lib" "$iso_prefix/opt" "$iso_prefix/sbin" \
          "$iso_prefix/share" "$iso_prefix/var/homebrew/linked" "$iso_prefix/var/homebrew/locks" \
          "$iso_prefix/Library/Taps/quicksilver-ai/homebrew-tap/Formula"
-ln -s "$host_brew_repo/bin/brew" "$iso_prefix/bin/brew"
-ln -s "$host_brew_repo/Library/Homebrew" "$iso_prefix/Library/Homebrew"
-if [ -d "$host_brew_repo/Library/Taps/homebrew" ]; then
-  ln -s "$host_brew_repo/Library/Taps/homebrew" "$iso_prefix/Library/Taps/homebrew"
-fi
 cp "$test_formula" "$iso_prefix/Library/Taps/quicksilver-ai/homebrew-tap/Formula/qpk.rb"
 
 export HOME="$work/home"
@@ -105,9 +122,19 @@ fi
 "$iso_prefix/bin/quickdevice" --version
 "$iso_prefix/bin/brew" uninstall qpk
 
-host_cellar_after=$(hash_cellar "$host_prefix/Cellar")
+host_cellar_after=$(hash_tree_listing "$host_prefix/Cellar")
+host_vendor_after=$(hash_tree_listing "$host_brew_repo/Library/Homebrew/vendor")
+host_git_after=$(git -C "$host_brew_repo" status --porcelain 2>/dev/null || echo "no-git")
 if [ "$host_cellar_before" != "$host_cellar_after" ]; then
   echo "FAIL: host Homebrew Cellar changed ($host_cellar_before -> $host_cellar_after)" >&2
   exit 1
 fi
-echo "PASS: isolated Homebrew prefix audit + install + test + uninstall succeeded (host Cellar unchanged: $host_cellar_after)"
+if [ "$host_vendor_before" != "$host_vendor_after" ]; then
+  echo "FAIL: host Library/Homebrew/vendor changed ($host_vendor_before -> $host_vendor_after)" >&2
+  exit 1
+fi
+if [ "$host_git_before" != "$host_git_after" ]; then
+  echo "FAIL: host Homebrew git status changed" >&2
+  exit 1
+fi
+echo "PASS: isolated Homebrew prefix audit + install + test + uninstall succeeded (host Cellar/vendor/git unchanged)"
