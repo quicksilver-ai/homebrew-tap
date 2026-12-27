@@ -22,13 +22,13 @@ class Zeromlx < Formula
   depends_on macos: :sequoia
   depends_on "python@3.11"
 
+  # Rewriting the @rpath dylib ID of a prebuilt wheel without header room fails install.
+  preserve_rpath
+
   # macOS 27's `strip` corrupts dynamic offsets in Mach-O libraries
   # (llvm/llvm-project#203678), and Homebrew's cleaning pass strips rpath
   # fixups and dist-info/RECORD files inside the venv. Keep libexec intact.
   skip_clean "libexec"
-
-  # Rewriting the @rpath dylib ID of a prebuilt wheel without header room fails install.
-  preserve_rpath
 
   # Kokoro's English G2P path uses misaki + spaCy. Bundle the spaCy language
   # model so the first TTS request does not download into the Homebrew venv at runtime.
