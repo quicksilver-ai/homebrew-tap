@@ -5,18 +5,50 @@
   </picture>
 </p>
 
-# homebrew-tap
+# `quicksilver-ai/homebrew-tap`
 
-Homebrew tap for Quicksilver tools (`qpk` and `quickdevice`).
+Official Homebrew tap for Quicksilver command-line tools (`qpk` and `quickdevice`).
 
-## Install `qpk`
+## Install `qpk` and `quickdevice`
+
+Both methods install `qpk` and `quickdevice` together on macOS (`darwin-arm64`) and Linux (`linux-x86_64`, `linux-arm64`):
 
 ```sh
-# Homebrew (macOS arm64 and Linux)
+# Option A: Homebrew
 brew install quicksilver-ai/tap/qpk
 
-# Or via the signed installer script (without Homebrew)
+# Option B: Signed installer script (without Homebrew)
 curl -fsSL https://raw.githubusercontent.com/quicksilver-ai/quicksilver/main/scripts/install-qpk.sh | sh
 ```
 
-Both install `qpk` and `quickdevice` together. Once `qpk` is installed, install `qsrv` with `qpk install qsrv`.
+## Verify the install
+
+```sh
+qpk --version
+quickdevice probe
+```
+
+## Install `qsrv`
+
+Once `qpk` is installed, install Quicksilver's OpenAI-compatible model server (`qsrv`) via `qpk`:
+
+```sh
+qpk install qsrv
+```
+
+See the [quickserve README](https://github.com/quicksilver-ai/quicksilver/blob/main/packages/quickserve/README.md#install) for usage and source-build instructions.
+
+## Upgrade
+
+```sh
+brew update && brew upgrade qpk
+```
+
+## What's included
+
+| Binary | Role |
+| --- | --- |
+| `qpk` | Quicksilver package manager for GPU backends, model engines, kernels, and weight packs |
+| `quickdevice` | Hardware probe and device-recipe selector used by `qpk` and `qsrv` |
+
+See [QUICKPACK-SUPPORT.md](https://github.com/quicksilver-ai/quicksilver/blob/main/docs/QUICKPACK-SUPPORT.md#publisher-key-verification) for release checksums and manual publisher key verification.
