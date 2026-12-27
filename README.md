@@ -7,7 +7,30 @@
 
 # `quicksilver-ai/homebrew-tap`
 
-Official Homebrew tap for Quicksilver command-line tools (`qpk` and `quickdevice`).
+Official Homebrew tap for Quicksilver tools (`qpk`, `quickdevice`, and `0mlx`).
+
+## Formulas
+
+| Formula / Alias | Binaries | Description |
+| --- | --- | --- |
+| `qpk` | `qpk`, `quickdevice` | Quicksilver package manager and hardware probe CLI |
+| `0mlx` (alias for `zeromlx`) | `0mlx` | [0MLX](https://github.com/quicksilver-ai/omlx) LLM inference server for Apple Silicon (Quicksilver fork of oMLX) |
+
+## Install `0mlx` (`zeromlx`)
+
+```sh
+brew install quicksilver-ai/tap/zeromlx
+
+# Run as a managed background service (auto-restarts on crash)
+0mlx start
+
+# Or run in the foreground
+0mlx serve --model-dir ~/models
+```
+
+Optional flags: `--with-grammar` (structured output via `xgrammar`), `--with-custom-kernel` (legacy native C++ extensions; requires full Xcode).
+
+> Homebrew formula names cannot start with a digit in Ruby, so install by the formula name `quicksilver-ai/tap/zeromlx` (`Formula/zeromlx.rb`), which installs the `0mlx` binary.
 
 ## Install `qpk` and `quickdevice`
 
@@ -21,7 +44,7 @@ brew install quicksilver-ai/tap/qpk
 curl -fsSL https://raw.githubusercontent.com/quicksilver-ai/quicksilver/main/scripts/install-qpk.sh | sh
 ```
 
-## Verify the install
+Verify the install:
 
 ```sh
 qpk --version
@@ -32,23 +55,8 @@ quickdevice probe
 
 This tap ships `qpk` 0.6.0. To get Quicksilver's OpenAI-compatible model server (`qsrv`) today, build it from source as the [quickserve README](https://github.com/quicksilver-ai/quicksilver/blob/main/packages/quickserve/README.md#build-from-source) describes.
 
-From `qpk` 0.7.0 on, `qpk` installs it:
-
-```sh
-qpk install qsrv
-```
-
 ## Upgrade
 
 ```sh
-brew update && brew upgrade qpk
+brew update && brew upgrade qpk zeromlx
 ```
-
-## What's included
-
-| Binary | Role |
-| --- | --- |
-| `qpk` | Quicksilver package manager for GPU backends, model engines, kernels, and weight packs |
-| `quickdevice` | Hardware probe and device-recipe selector used by `qpk` and `qsrv` |
-
-See [QUICKPACK-SUPPORT.md](https://github.com/quicksilver-ai/quicksilver/blob/main/docs/QUICKPACK-SUPPORT.md#publisher-key-verification) for release checksums and manual publisher key verification.
