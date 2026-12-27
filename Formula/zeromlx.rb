@@ -25,9 +25,7 @@ class Zeromlx < Formula
   # macOS 27's `strip` corrupts dynamic offsets in Mach-O libraries
   # (llvm/llvm-project#203678), and Homebrew's cleaning pass strips rpath
   # fixups and dist-info/RECORD files inside the venv. Keep libexec intact.
-  on_macos do
-    skip_clean "libexec"
-  end
+  skip_clean "libexec"
 
   # Rewriting the @rpath dylib ID of a prebuilt wheel without header room fails install.
   preserve_rpath
@@ -114,8 +112,52 @@ class Zeromlx < Formula
     site = Utils.safe_popen_read(
       python, "-c", "import site; print(site.getsitepackages()[0])"
     ).chomp
-    patch_xgrammar(python, site) if build.with?("grammar")
-    fix_custom_kernel_rpaths(python, site) if build.with?("custom-kernel")
+
+    if build.with?("grammar")
+      ohai "Patching xgrammar macOS arm64 wheel"
+      tvmlib = Utils.safe_popen_read(
+        python, "-c",
+        "import os, tvm_ffi; print(os.path.join(os.path.dirname(tvm_ffi.__file__), 'lib'))"
+      ).chomp
+      dylib = "#{site}/xgrammar/libxgrammar_bindings.dylib"
+      dist_dirs = Dir["#{site}/xgrammar-*.dist-info"]
+
+      odie "xgrammar dylib not found at #{dylib}" unless File.exist?(dylib)
+      odie "xgrammar dist-info not found under #{site}" if dist_dirs.empty?
+
+      rpaths = Utils.safe_popen_read("/usr/bin/otool", "-l", dylib)
+      if rpaths.exclude?(tvmlib)
+        system "/usr/bin/install_name_tool", "-add_rpath", tvmlib, dylib
+        system "/usr/bin/codesign", "--force", "--sign", "-", dylib
+      end
+
+      record = "#{dist_dirs.first}/RECORD"
+      if !File.exist?(record) || File.read(record).exclude?("libxgrammar_bindings.dylib")
+        File.open(record, "a") { |f| f.puts "xgrammar/libxgrammar_bindings.dylib,," }
+      end
+
+      system python, "-c", "import xgrammar; print('xgrammar import OK')"
+    end
+
+    if build.with?("custom-kernel")
+      ohai "Adding mlx rpath to custom kernel binaries"
+      mlx_lib = Utils.safe_popen_read(
+        python, "-c",
+        "import os, mlx.core; print(os.path.join(os.path.dirname(mlx.core.__file__), 'lib'))"
+      ).chomp
+      odie "mlx lib dir not found at #{mlx_lib}" unless File.directory?(mlx_lib)
+      binaries = Dir["#{site}/omlx/custom_kernels/*/{_ext*.so,lib*_kernel_ops.dylib}"]
+      odie "no custom kernel binaries under #{site}/omlx/custom_kernels" if binaries.empty?
+
+      binaries.each do |lib|
+        next if Utils.safe_popen_read("/usr/bin/otool", "-l", lib).include?(mlx_lib)
+
+        system "/usr/bin/install_name_tool", "-add_rpath", mlx_lib, lib
+        system "/usr/bin/codesign", "--force", "--sign", "-", lib
+      end
+
+      verify_custom_kernels(python)
+    end
   end
 
   def caveats
@@ -131,52 +173,6 @@ class Zeromlx < Formula
       To run 0MLX on Quicksilver (libquicksilver), see:
         https://github.com/quicksilver-ai/omlx#run-0mlx-on-quicksilver
     EOS
-  end
-
-  def patch_xgrammar(python, site)
-    ohai "Patching xgrammar macOS arm64 wheel"
-    tvmlib = Utils.safe_popen_read(
-      python, "-c",
-      "import os, tvm_ffi; print(os.path.join(os.path.dirname(tvm_ffi.__file__), 'lib'))"
-    ).chomp
-    dylib = "#{site}/xgrammar/libxgrammar_bindings.dylib"
-    dist_dirs = Dir["#{site}/xgrammar-*.dist-info"]
-
-    odie "xgrammar dylib not found at #{dylib}" unless File.exist?(dylib)
-    odie "xgrammar dist-info not found under #{site}" if dist_dirs.empty?
-
-    rpaths = Utils.safe_popen_read("/usr/bin/otool", "-l", dylib)
-    unless rpaths.include?(tvmlib)
-      system "/usr/bin/install_name_tool", "-add_rpath", tvmlib, dylib
-      system "/usr/bin/codesign", "--force", "--sign", "-", dylib
-    end
-
-    record = "#{dist_dirs.first}/RECORD"
-    if !File.exist?(record) || !File.read(record).include?("libxgrammar_bindings.dylib")
-      File.open(record, "a") { |f| f.puts "xgrammar/libxgrammar_bindings.dylib,," }
-    end
-
-    system python, "-c", "import xgrammar; print('xgrammar import OK')"
-  end
-
-  def fix_custom_kernel_rpaths(python, site)
-    ohai "Adding mlx rpath to custom kernel binaries"
-    mlx_lib = Utils.safe_popen_read(
-      python, "-c",
-      "import os, mlx.core; print(os.path.join(os.path.dirname(mlx.core.__file__), 'lib'))"
-    ).chomp
-    odie "mlx lib dir not found at #{mlx_lib}" unless File.directory?(mlx_lib)
-    binaries = Dir["#{site}/omlx/custom_kernels/*/{_ext*.so,lib*_kernel_ops.dylib}"]
-    odie "no custom kernel binaries under #{site}/omlx/custom_kernels" if binaries.empty?
-
-    binaries.each do |lib|
-      next if Utils.safe_popen_read("/usr/bin/otool", "-l", lib).include?(mlx_lib)
-
-      system "/usr/bin/install_name_tool", "-add_rpath", mlx_lib, lib
-      system "/usr/bin/codesign", "--force", "--sign", "-", lib
-    end
-
-    verify_custom_kernels(python)
   end
 
   def verify_custom_kernels(python)
