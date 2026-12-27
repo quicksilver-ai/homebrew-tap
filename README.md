@@ -44,11 +44,20 @@ brew install quicksilver-ai/tap/qpk
 curl -fsSL https://raw.githubusercontent.com/quicksilver-ai/quicksilver/main/scripts/install-qpk.sh | sh
 ```
 
-Verify and install `qsrv` via `qpk`:
+Verify the install:
 
 ```sh
 qpk --version
 quickdevice probe
+```
+
+## Install `qsrv`
+
+This tap ships `qpk` 0.6.0. To get Quicksilver's OpenAI-compatible model server (`qsrv`) today, build it from source as the [quickserve README](https://github.com/quicksilver-ai/quicksilver/blob/main/packages/quickserve/README.md#build-it) describes.
+
+From `qpk` 0.7.0 on, `qpk` installs it:
+
+```sh
 qpk install qsrv
 ```
 
