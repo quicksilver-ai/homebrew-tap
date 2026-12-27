@@ -4,9 +4,9 @@
 class Zeromlx < Formula
   desc "0MLX LLM inference server for Apple Silicon (Quicksilver fork of oMLX)"
   homepage "https://github.com/quicksilver-ai/omlx"
-  url "https://github.com/quicksilver-ai/omlx/archive/e5bd856989aec37ab5bd9cf10bd1220f4fbd8ab5.tar.gz"
+  url "https://github.com/quicksilver-ai/omlx/archive/09909d02fe45947277dbea2f8f043e50e0f3072b.tar.gz"
   version "0.8.9"
-  sha256 "4d959d0b449b02edee973d7b4faed2b530450a61c71aafaa3fdad57e2fe81c6b"
+  sha256 "6f59cbe3ec68b567f0cbda6ee6ccedd4df83f1a8afce6419100c5240dde5370f"
   license "Apache-2.0"
 
   head "https://github.com/quicksilver-ai/omlx.git", branch: "main"
@@ -23,10 +23,10 @@ class Zeromlx < Formula
   depends_on "python@3.11"
 
   # macOS 27's `strip` corrupts dynamic offsets in Mach-O libraries
-  # (llvm/llvm-project#203678). Skip Homebrew's post-install clean pass over
-  # the venv so it never runs `strip` on the compiled dylibs.
+  # (llvm/llvm-project#203678), and Homebrew's cleaning pass strips rpath
+  # fixups and dist-info/RECORD files inside the venv. Keep libexec intact.
   on_macos do
-    skip_clean "libexec" if MacOS.version >= "27"
+    skip_clean "libexec"
   end
 
   # Rewriting the @rpath dylib ID of a prebuilt wheel without header room fails install.
@@ -47,12 +47,12 @@ class Zeromlx < Formula
     process_type :interactive
     log_path var/"log/0mlx.log"
     error_log_path var/"log/0mlx.log"
-    environment_variables PATH: std_service_path_env,
+    environment_variables PATH:            std_service_path_env,
                           OMLX_SUPERVISED: "launchd"
   end
 
   def install
-    python3 = Formula["python@3.11"].opt_bin/"python3.11"
+    python3 = formula_opt_bin("python@3.11")/"python3.11"
     system python3, "-m", "venv", libexec
 
     ENV.append "LDFLAGS", "-Wl,-headerpad_max_install_names"
@@ -80,11 +80,11 @@ class Zeromlx < Formula
           Or install 0MLX without legacy native C++ extensions (0MLX's mx.fast.metal_kernel
           ports work out of the box):
 
-            brew install quicksilver-ai/tap/0mlx
+            brew install quicksilver-ai/tap/zeromlx
         EOS
       end
 
-      unless (buildpath/"omlx/custom_kernels").glob("*/csrc").any?(&:directory?)
+      if (buildpath/"omlx/custom_kernels").glob("*/csrc").none?(&:directory?)
         odie "--with-custom-kernel requires custom kernel C++ sources"
       end
 
@@ -106,14 +106,8 @@ class Zeromlx < Formula
     system libexec/"bin/pip", "install", "--no-deps", spacy_model_wheel
     system libexec/"bin/python", "-c", "import spacy; spacy.load('en_core_web_sm')"
 
-    if (libexec/"bin/0mlx").exist?
-      bin.install_symlink libexec/"bin/0mlx"
-    else
-      bin.install_symlink libexec/"bin/omlx" => "0mlx"
-    end
-  end
+    bin.install_symlink libexec/"bin/0mlx"
 
-  def post_install
     return if build.without?("grammar") && build.without?("custom-kernel")
 
     python = libexec/"bin/python"
@@ -158,7 +152,7 @@ class Zeromlx < Formula
     end
 
     record = "#{dist_dirs.first}/RECORD"
-    unless File.exist?(record) && File.read(record).include?("libxgrammar_bindings.dylib")
+    if !File.exist?(record) || !File.read(record).include?("libxgrammar_bindings.dylib")
       File.open(record, "a") { |f| f.puts "xgrammar/libxgrammar_bindings.dylib,," }
     end
 
@@ -200,6 +194,8 @@ class Zeromlx < Formula
     system libexec/"bin/python", "-c",
            "import pathlib, omlx_web; " \
            "assert (pathlib.Path(omlx_web.__file__).parent / 'templates/dashboard.html').is_file()"
+    system libexec/"bin/python", "-c",
+           "from omlx.cli import _brew_service_name; assert _brew_service_name() == 'zeromlx'"
     system libexec/"bin/python", "-c",
            "import spacy; spacy.load('en_core_web_sm')"
     verify_custom_kernels(libexec/"bin/python") if build.with?("custom-kernel")
