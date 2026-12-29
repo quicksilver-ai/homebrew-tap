@@ -53,9 +53,13 @@ class Qpk < Formula
     assert_match "qpk #{version}", shell_output("#{bin}/qpk --version 2>&1")
     assert_match "quickdevice", shell_output("#{bin}/quickdevice --version 2>&1")
 
-    system bin/"qpk", "init", "demo"
-    assert_path_exists testpath/"quickpack.yaml"
-    assert_match "name: demo", (testpath/"quickpack.yaml").read
+    # testpath is also HOME here, and qpk refuses a project in the home folder.
+    (testpath/"demo").mkpath
+    cd testpath/"demo" do
+      system bin/"qpk", "init", "demo"
+    end
+    assert_path_exists testpath/"demo/quickpack.yaml"
+    assert_match "name: demo", (testpath/"demo/quickpack.yaml").read
 
     probe_out = shell_output("#{bin}/quickdevice probe --no-overlay --no-metal --json")
     assert_match "schema_version", probe_out
