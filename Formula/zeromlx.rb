@@ -2,11 +2,11 @@
 # frozen_string_literal: true
 
 class Zeromlx < Formula
-  desc "0MLX LLM inference server for Apple Silicon (Quicksilver fork of oMLX)"
+  desc "0MLX LLM inference server for Apple Silicon (Quicksilver backend)"
   homepage "https://github.com/quicksilver-ai/omlx"
-  url "https://github.com/quicksilver-ai/omlx/archive/09909d02fe45947277dbea2f8f043e50e0f3072b.tar.gz"
+  url "https://github.com/quicksilver-ai/omlx/archive/<OMLX_RELEASE_COMMIT>.tar.gz"
   version "0.8.9"
-  sha256 "6f59cbe3ec68b567f0cbda6ee6ccedd4df83f1a8afce6419100c5240dde5370f"
+  sha256 "<OMLX_RELEASE_TARBALL_SHA256>"
   license "Apache-2.0"
 
   head "https://github.com/quicksilver-ai/omlx.git", branch: "main"
@@ -17,7 +17,6 @@ class Zeromlx < Formula
          "Install xgrammar for grammar-constrained structured output (requires torch, ~2 GB)"
 
   depends_on "rust" => :build
-  depends_on xcode: :build if build.with?("custom-kernel")
   depends_on arch: :arm64
   depends_on macos: :sequoia
   depends_on "python@3.11"
@@ -29,6 +28,21 @@ class Zeromlx < Formula
   # (llvm/llvm-project#203678), and Homebrew's cleaning pass strips rpath
   # fixups and dist-info/RECORD files inside the venv. Keep libexec intact.
   skip_clean "libexec"
+
+  # Bootstrap pip 26.3.1 first: pip 24.1..25.3 fail with InvalidVersion('music')
+  # on mlx-audio's Metadata-Version 2.4 optional-dependency markers.
+  resource "pip" do
+    url "https://files.pythonhosted.org/packages/81/58/267b69da183283de67d6f1567dca30b7725f556a5a96451a096e426097e4/" \
+        "pip-26.3.1-py3-none-any.whl"
+    sha256 "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"
+  end
+
+  # Hash-pinned prebuilt Quicksilver MLX wheel (libquicksilver.dylib, macOS 27.2+ arm64).
+  resource "mlx-quicksilver" do
+    url "https://github.com/quicksilver-ai/quicksilver/releases/download/mlx-v0.33.0-qs.1/" \
+        "mlx-0.33.0%2Bquicksilver.1-cp311-cp311-macosx_27_0_arm64.whl"
+    sha256 "e30197d474aef7791fd09a439ac5afb87e7e61748f0082bae0d8113a25d90bac"
+  end
 
   # Kokoro's English G2P path uses misaki + spaCy. Bundle the spaCy language
   # model so the first TTS request does not download into the Homebrew venv at runtime.
@@ -50,8 +64,16 @@ class Zeromlx < Formula
   end
 
   def install
+    if MacOS.version < "27.2"
+      odie "0MLX with Quicksilver Metal wheels requires macOS 27.2 or newer (detected macOS #{MacOS.version})."
+    end
+
     python3 = formula_opt_bin("python@3.11")/"python3.11"
     system python3, "-m", "venv", libexec
+
+    pip_wheel = buildpath/"pip-26.3.1-py3-none-any.whl"
+    cp resource("pip").cached_download, pip_wheel
+    system libexec/"bin/python", "-I", "-m", "pip", "install", "--no-deps", pip_wheel
 
     ENV.append "LDFLAGS", "-Wl,-headerpad_max_install_names"
     ENV.append "RUSTFLAGS", "-C link-arg=-Wl,-headerpad_max_install_names"
@@ -68,36 +90,30 @@ class Zeromlx < Formula
     pip_install = [libexec/"bin/pip", "install", *pip_flags, "--no-binary", no_binary]
 
     if build.with?("custom-kernel")
-      unless quiet_system("/usr/bin/xcrun", "metal", "--version")
-        odie <<~EOS
-          --with-custom-kernel requires the Metal compiler, but `xcrun metal --version` failed.
-          Install the Xcode Metal toolchain:
+      odie <<~EOS
+        --with-custom-kernel builds legacy native C++ extensions against stock Apple MLX
+        and is incompatible with 0MLX's Quicksilver (libquicksilver.dylib) backend.
 
-            xcodebuild -downloadComponent MetalToolchain
+        Install 0MLX without --with-custom-kernel (0MLX's mx.fast.metal_kernel ports
+        run directly on Quicksilver with zero Xcode build):
 
-          Or install 0MLX without legacy native C++ extensions (0MLX's mx.fast.metal_kernel
-          ports work out of the box):
-
-            brew install quicksilver-ai/tap/zeromlx
-        EOS
-      end
-
-      if (buildpath/"omlx/custom_kernels").glob("*/csrc").none?(&:directory?)
-        odie "--with-custom-kernel requires custom kernel C++ sources"
-      end
-
-      ENV["OMLX_WITH_CUSTOM_KERNEL"] = "1"
-      ENV.append "CMAKE_ARGS", "-DPython_EXECUTABLE=#{libexec}/bin/python"
+          brew install quicksilver-ai/tap/zeromlx
+      EOS
     end
 
     extras = build.with?("grammar") ? "audio,cluster,grammar" : "audio,cluster"
     system(*pip_install, "#{buildpath}[#{extras}]")
 
-    if build.with?("custom-kernel")
-      Dir.chdir(libexec) do
-        verify_custom_kernels(libexec/"bin/python")
-      end
-    end
+    # Replace stock PyPI mlx/mlx-metal with the hash-pinned prebuilt Quicksilver MLX wheel
+    # (libquicksilver.dylib) and fail closed via omlx.backend_guard if +quicksilver is not active.
+    system libexec/"bin/pip", "uninstall", "-y", "mlx", "mlx-metal"
+    mlx_qs_wheel = buildpath/"mlx-0.33.0+quicksilver.1-cp311-cp311-macosx_27_0_arm64.whl"
+    cp resource("mlx-quicksilver").cached_download, mlx_qs_wheel
+    system libexec/"bin/pip", "install", "--no-deps", mlx_qs_wheel
+    system libexec/"bin/python", "-I", "-c",
+           "from omlx.backend_guard import require_quicksilver_backend; " \
+           "ver = require_quicksilver_backend(); " \
+           "assert '+quicksilver' in ver, ver"
 
     spacy_model_wheel = buildpath/"en_core_web_sm-3.8.0-py3-none-any.whl"
     cp resource("en-core-web-sm").cached_download, spacy_model_wheel
@@ -106,7 +122,7 @@ class Zeromlx < Formula
 
     bin.install_symlink libexec/"bin/0mlx"
 
-    return if build.without?("grammar") && build.without?("custom-kernel")
+    return if build.without?("grammar")
 
     python = libexec/"bin/python"
     site = Utils.safe_popen_read(
@@ -138,55 +154,26 @@ class Zeromlx < Formula
 
       system python, "-c", "import xgrammar; print('xgrammar import OK')"
     end
-
-    if build.with?("custom-kernel")
-      ohai "Adding mlx rpath to custom kernel binaries"
-      mlx_lib = Utils.safe_popen_read(
-        python, "-c",
-        "import os, mlx.core; print(os.path.join(os.path.dirname(mlx.core.__file__), 'lib'))"
-      ).chomp
-      odie "mlx lib dir not found at #{mlx_lib}" unless File.directory?(mlx_lib)
-      binaries = Dir["#{site}/omlx/custom_kernels/*/{_ext*.so,lib*_kernel_ops.dylib}"]
-      odie "no custom kernel binaries under #{site}/omlx/custom_kernels" if binaries.empty?
-
-      binaries.each do |lib|
-        next if Utils.safe_popen_read("/usr/bin/otool", "-l", lib).include?(mlx_lib)
-
-        system "/usr/bin/install_name_tool", "-add_rpath", mlx_lib, lib
-        system "/usr/bin/codesign", "--force", "--sign", "-", lib
-      end
-
-      verify_custom_kernels(python)
-    end
   end
 
   def caveats
     <<~EOS
-      0MLX has been installed as `0mlx` (using ported mx.fast.metal_kernel kernels).
+      0MLX has been installed as `0mlx` running on Quicksilver (libquicksilver.dylib).
 
       Start the server in the foreground:
         0mlx serve --model-dir ~/models
 
       Or run it as a managed background service:
         0mlx start
-
-      To run 0MLX on Quicksilver (libquicksilver), see:
-        https://github.com/quicksilver-ai/omlx#run-0mlx-on-quicksilver
     EOS
-  end
-
-  def verify_custom_kernels(python)
-    system python, "-c", <<~PYTHON
-      from omlx.custom_kernels import native_kernel_status
-      status = native_kernel_status()
-      failed = {name: report["import_error"] for name, report in status.items()
-                if not report["available"]}
-      assert status and not failed, failed
-    PYTHON
   end
 
   test do
     assert_match version.to_s, shell_output("#{bin}/0mlx --version")
+    system libexec/"bin/python", "-I", "-c",
+           "from omlx.backend_guard import require_quicksilver_backend; " \
+           "ver = require_quicksilver_backend(); " \
+           "assert '+quicksilver' in ver, ver"
     system libexec/"bin/python", "-c",
            "import pathlib, omlx_web; " \
            "assert (pathlib.Path(omlx_web.__file__).parent / 'templates/dashboard.html').is_file()"
@@ -194,6 +181,5 @@ class Zeromlx < Formula
            "from omlx.cli import _brew_service_name; assert _brew_service_name() == 'zeromlx'"
     system libexec/"bin/python", "-c",
            "import spacy; spacy.load('en_core_web_sm')"
-    verify_custom_kernels(libexec/"bin/python") if build.with?("custom-kernel")
   end
 end
