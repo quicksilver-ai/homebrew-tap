@@ -12,7 +12,8 @@ class Zeromlx < Formula
   head "https://github.com/quicksilver-ai/omlx.git", branch: "main"
 
   option "with-grammar",
-         "Install xgrammar for grammar-constrained structured output (requires torch, ~2 GB)"
+         "Install xgrammar for grammar-constrained structured output " \
+         "(resolves xgrammar, apache-tvm-ffi, and torch ~2 GB from PyPI outside the hash-pinned core lock)"
 
   depends_on arch: :arm64
   depends_on macos: :sequoia
@@ -25,14 +26,6 @@ class Zeromlx < Formula
   # (llvm/llvm-project#203678), and Homebrew's cleaning pass strips rpath
   # fixups and dist-info/RECORD files inside the venv. Keep libexec intact.
   skip_clean "libexec"
-
-  # Bootstrap pip 26.3.1 first: pip 24.1..25.3 fail with InvalidVersion('music')
-  # on mlx-audio's Metadata-Version 2.4 optional-dependency markers.
-  resource "pip" do
-    url "https://files.pythonhosted.org/packages/81/58/267b69da183283de67d6f1567dca30b7725f556a5a96451a096e426097e4/" \
-        "pip-26.3.1-py3-none-any.whl"
-    sha256 "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"
-  end
 
   service do
     run [opt_bin/"0mlx", "serve"]
@@ -50,49 +43,52 @@ class Zeromlx < Formula
       odie "0MLX with Quicksilver Metal wheels requires macOS 27.2 or newer (detected macOS #{MacOS.version})."
     end
 
-    python3 = formula_opt_bin("python@3.11")/"python3.11"
-    system python3, "-m", "venv", libexec
+    launcher = buildpath/"packages/omlx/bin/0mlx"
+    odie "missing Quickpack launcher #{launcher}" unless launcher.exist?
+
+    # Single-owner provisioning: delegate venv creation, hash-pinned pip==26.3.1
+    # bootstrap, PEP 517 build backends, hash-pinned runtime dependencies (including
+    # the cp311 mlx-v0.33.0-qs.1 wheel with --no-build-isolation and
+    # SETUPTOOLS_SCM_PRETEND_VERSION_FOR_MLX_LM), and fail-closed Quicksilver guard
+    # directly to packages/omlx/bin/0mlx so qpk and Homebrew cannot drift.
+    system(
+      {
+        "ZEROMLX_PYTHON"   => (formula_opt_bin("python@3.11")/"python3.11").to_s,
+        "ZEROMLX_VENV_DIR" => libexec.to_s,
+      },
+      "/bin/sh", launcher, "--version"
+    )
 
     venv_py = libexec/"bin/python"
-    pip_wheel = buildpath/"pip-26.3.1-py3-none-any.whl"
-    cp resource("pip").cached_download, pip_wheel
-    system venv_py, "-I", "-m", "pip", "install", "--no-cache-dir", "--no-deps", pip_wheel
+    site = Utils.safe_popen_read(
+      venv_py, "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"
+    ).chomp
 
-    # Use the exact same hash-pinned build and runtime locks as Quickpack (`qpk`).
-    # `packages/omlx/qpk-requirements.txt` pins the cp311 Quicksilver MLX wheel
-    # (mlx-v0.33.0-qs.1) directly and forbids stock mlx / mlx-metal, so pip never
-    # resolves floating dependencies or downloads stock MLX.
-    build_reqs = buildpath/"packages/omlx/qpk-build-requirements.txt"
-    runtime_reqs = buildpath/"packages/omlx/qpk-requirements.txt"
-    odie "missing #{build_reqs}" unless build_reqs.exist?
-    odie "missing #{runtime_reqs}" unless runtime_reqs.exist?
-
-    system venv_py, "-I", "-m", "pip", "install",
-           "--no-cache-dir", "--require-hashes", "--no-deps", "--only-binary=:all:",
-           "-r", build_reqs
-    system venv_py, "-I", "-m", "pip", "install",
-           "--no-cache-dir", "--require-hashes", "--no-deps",
-           "-r", runtime_reqs
-    system venv_py, "-I", "-m", "pip", "install",
+    # Remove the launcher's temporary .pth pointer to buildpath and install the
+    # omlx package itself into libexec with --no-deps --no-build-isolation.
+    rm_f "#{site}/_omlx_qpk_tree.pth"
+    system venv_py, "-I", "-m", "pip", "--isolated", "--no-input", "install",
            "--no-cache-dir", "--no-deps", "--no-build-isolation",
            buildpath
 
-    # Fail closed if Quicksilver MLX (+quicksilver) is not active or stock mlx-metal leaked in.
+    # Fail closed if Quicksilver MLX (+quicksilver) is not active, mlx-metal leaked in,
+    # or omlx resolves outside libexec.
     system venv_py, "-I", "-c",
+           "import pathlib, omlx; " \
            "from omlx.backend_guard import require_quicksilver_backend; " \
            "ver = require_quicksilver_backend(); " \
-           "assert '+quicksilver' in ver, ver"
+           "assert '+quicksilver' in ver, ver; " \
+           "assert pathlib.Path(omlx.__file__).resolve().is_relative_to(pathlib.Path('#{libexec}').resolve()), omlx.__file__"
 
     bin.install_symlink libexec/"bin/0mlx"
 
     return if build.without?("grammar")
 
-    system venv_py, "-I", "-m", "pip", "install", "--no-cache-dir",
+    # Optional --with-grammar resolves xgrammar/apache-tvm-ffi/torch from PyPI
+    # outside the hash-pinned core lock (documented in option description).
+    system venv_py, "-I", "-m", "pip", "--isolated", "--no-input", "install",
+           "--no-cache-dir",
            "xgrammar==0.2.9", "apache-tvm-ffi==0.1.11", "torch==2.15.0"
-
-    site = Utils.safe_popen_read(
-      venv_py, "-I", "-c", "import site; print(site.getsitepackages()[0])"
-    ).chomp
 
     ohai "Patching xgrammar macOS arm64 wheel"
     tvmlib = Utils.safe_popen_read(
@@ -123,7 +119,12 @@ class Zeromlx < Formula
 
   def caveats
     <<~EOS
-      0MLX has been installed as `0mlx` running on Quicksilver (libquicksilver.dylib).
+      0MLX has been installed as `0mlx` running on Quicksilver (libquicksilver.dylib)
+      from the same hash-pinned core lock as Quickpack (`qpk`).
+
+      Note: The core lock covers LLM/VLM serving and omits optional `[audio]`
+      packages (spacy, misaki, en_core_web_sm for Kokoro English TTS) and
+      `[cluster]` mDNS discovery (zeroconf).
 
       Start the server in the foreground:
         0mlx serve --model-dir ~/models
