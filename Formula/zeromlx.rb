@@ -11,17 +11,14 @@ class Zeromlx < Formula
 
   head "https://github.com/quicksilver-ai/omlx.git", branch: "main"
 
-  option "with-custom-kernel",
-         "Compile legacy native C++ extensions (requires full Xcode with the Metal toolchain)"
   option "with-grammar",
          "Install xgrammar for grammar-constrained structured output (requires torch, ~2 GB)"
 
-  depends_on "rust" => :build
   depends_on arch: :arm64
   depends_on macos: :sequoia
   depends_on "python@3.11"
 
-  # Rewriting the @rpath dylib ID of a prebuilt wheel without header room fails install.
+  # Keep prebuilt wheel Mach-O rpaths and dylib IDs intact (including libquicksilver.dylib).
   preserve_rpath
 
   # macOS 27's `strip` corrupts dynamic offsets in Mach-O libraries
@@ -35,21 +32,6 @@ class Zeromlx < Formula
     url "https://files.pythonhosted.org/packages/81/58/267b69da183283de67d6f1567dca30b7725f556a5a96451a096e426097e4/" \
         "pip-26.3.1-py3-none-any.whl"
     sha256 "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"
-  end
-
-  # Hash-pinned prebuilt Quicksilver MLX wheel (libquicksilver.dylib, macOS 27.2+ arm64).
-  resource "mlx-quicksilver" do
-    url "https://github.com/quicksilver-ai/quicksilver/releases/download/mlx-v0.33.0-qs.1/" \
-        "mlx-0.33.0%2Bquicksilver.1-cp311-cp311-macosx_27_0_arm64.whl"
-    sha256 "e30197d474aef7791fd09a439ac5afb87e7e61748f0082bae0d8113a25d90bac"
-  end
-
-  # Kokoro's English G2P path uses misaki + spaCy. Bundle the spaCy language
-  # model so the first TTS request does not download into the Homebrew venv at runtime.
-  resource "en-core-web-sm" do
-    url "https://github.com/explosion/spacy-models/releases/download/" \
-        "en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl"
-    sha256 "1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85"
   end
 
   service do
@@ -71,89 +53,72 @@ class Zeromlx < Formula
     python3 = formula_opt_bin("python@3.11")/"python3.11"
     system python3, "-m", "venv", libexec
 
+    venv_py = libexec/"bin/python"
     pip_wheel = buildpath/"pip-26.3.1-py3-none-any.whl"
     cp resource("pip").cached_download, pip_wheel
-    system libexec/"bin/python", "-I", "-m", "pip", "install", "--no-deps", pip_wheel
+    system venv_py, "-I", "-m", "pip", "install", "--no-cache-dir", "--no-deps", pip_wheel
 
-    ENV.append "LDFLAGS", "-Wl,-headerpad_max_install_names"
-    ENV.append "RUSTFLAGS", "-C link-arg=-Wl,-headerpad_max_install_names"
+    # Use the exact same hash-pinned build and runtime locks as Quickpack (`qpk`).
+    # `packages/omlx/qpk-requirements.txt` pins the cp311 Quicksilver MLX wheel
+    # (mlx-v0.33.0-qs.1) directly and forbids stock mlx / mlx-metal, so pip never
+    # resolves floating dependencies or downloads stock MLX.
+    build_reqs = buildpath/"packages/omlx/qpk-build-requirements.txt"
+    runtime_reqs = buildpath/"packages/omlx/qpk-requirements.txt"
+    odie "missing #{build_reqs}" unless build_reqs.exist?
+    odie "missing #{runtime_reqs}" unless runtime_reqs.exist?
 
-    no_binary = "cohere_melody,pydantic-core,rpds-py,tiktoken"
-    pip_flags = []
-    if MacOS.version >= "27"
-      no_binary += ",tokenizers"
-      ENV["CARGO_PROFILE_RELEASE_STRIP"] = "false"
-      ENV["MATURIN_STRIP"] = "false"
-      pip_flags << "--no-cache-dir"
-    end
+    system venv_py, "-I", "-m", "pip", "install",
+           "--no-cache-dir", "--require-hashes", "--no-deps", "--only-binary=:all:",
+           "-r", build_reqs
+    system venv_py, "-I", "-m", "pip", "install",
+           "--no-cache-dir", "--require-hashes", "--no-deps",
+           "-r", runtime_reqs
+    system venv_py, "-I", "-m", "pip", "install",
+           "--no-cache-dir", "--no-deps", "--no-build-isolation",
+           buildpath
 
-    pip_install = [libexec/"bin/pip", "install", *pip_flags, "--no-binary", no_binary]
-
-    if build.with?("custom-kernel")
-      odie <<~EOS
-        --with-custom-kernel builds legacy native C++ extensions against stock Apple MLX
-        and is incompatible with 0MLX's Quicksilver (libquicksilver.dylib) backend.
-
-        Install 0MLX without --with-custom-kernel (0MLX's mx.fast.metal_kernel ports
-        run directly on Quicksilver with zero Xcode build):
-
-          brew install quicksilver-ai/tap/zeromlx
-      EOS
-    end
-
-    extras = build.with?("grammar") ? "audio,cluster,grammar" : "audio,cluster"
-    system(*pip_install, "#{buildpath}[#{extras}]")
-
-    # Replace stock PyPI mlx/mlx-metal with the hash-pinned prebuilt Quicksilver MLX wheel
-    # (libquicksilver.dylib) and fail closed via omlx.backend_guard if +quicksilver is not active.
-    system libexec/"bin/pip", "uninstall", "-y", "mlx", "mlx-metal"
-    mlx_qs_wheel = buildpath/"mlx-0.33.0+quicksilver.1-cp311-cp311-macosx_27_0_arm64.whl"
-    cp resource("mlx-quicksilver").cached_download, mlx_qs_wheel
-    system libexec/"bin/pip", "install", "--no-deps", mlx_qs_wheel
-    system libexec/"bin/python", "-I", "-c",
+    # Fail closed if Quicksilver MLX (+quicksilver) is not active or stock mlx-metal leaked in.
+    system venv_py, "-I", "-c",
            "from omlx.backend_guard import require_quicksilver_backend; " \
            "ver = require_quicksilver_backend(); " \
            "assert '+quicksilver' in ver, ver"
-
-    spacy_model_wheel = buildpath/"en_core_web_sm-3.8.0-py3-none-any.whl"
-    cp resource("en-core-web-sm").cached_download, spacy_model_wheel
-    system libexec/"bin/pip", "install", "--no-deps", spacy_model_wheel
-    system libexec/"bin/python", "-c", "import spacy; spacy.load('en_core_web_sm')"
 
     bin.install_symlink libexec/"bin/0mlx"
 
     return if build.without?("grammar")
 
-    python = libexec/"bin/python"
+    system venv_py, "-I", "-m", "pip", "install", "--no-cache-dir",
+           "xgrammar==0.2.9", "apache-tvm-ffi==0.1.11", "torch==2.15.0"
+
     site = Utils.safe_popen_read(
-      python, "-c", "import site; print(site.getsitepackages()[0])"
+      venv_py, "-I", "-c", "import site; print(site.getsitepackages()[0])"
     ).chomp
 
-    if build.with?("grammar")
-      ohai "Patching xgrammar macOS arm64 wheel"
-      tvmlib = Utils.safe_popen_read(
-        python, "-c",
-        "import os, tvm_ffi; print(os.path.join(os.path.dirname(tvm_ffi.__file__), 'lib'))"
-      ).chomp
-      dylib = "#{site}/xgrammar/libxgrammar_bindings.dylib"
-      dist_dirs = Dir["#{site}/xgrammar-*.dist-info"]
+    ohai "Patching xgrammar macOS arm64 wheel"
+    tvmlib = Utils.safe_popen_read(
+      venv_py, "-I", "-c",
+      "import os, tvm_ffi; print(os.path.join(os.path.dirname(tvm_ffi.__file__), 'lib'))"
+    ).chomp
+    dylib = "#{site}/xgrammar/libxgrammar_bindings.dylib"
+    dist_dirs = Dir["#{site}/xgrammar-*.dist-info"]
 
-      odie "xgrammar dylib not found at #{dylib}" unless File.exist?(dylib)
-      odie "xgrammar dist-info not found under #{site}" if dist_dirs.empty?
+    odie "xgrammar dylib not found at #{dylib}" unless File.exist?(dylib)
+    odie "xgrammar dist-info not found under #{site}" if dist_dirs.empty?
 
-      rpaths = Utils.safe_popen_read("/usr/bin/otool", "-l", dylib)
-      if rpaths.exclude?(tvmlib)
-        system "/usr/bin/install_name_tool", "-add_rpath", tvmlib, dylib
-        system "/usr/bin/codesign", "--force", "--sign", "-", dylib
-      end
-
-      record = "#{dist_dirs.first}/RECORD"
-      if !File.exist?(record) || File.read(record).exclude?("libxgrammar_bindings.dylib")
-        File.open(record, "a") { |f| f.puts "xgrammar/libxgrammar_bindings.dylib,," }
-      end
-
-      system python, "-c", "import xgrammar; print('xgrammar import OK')"
+    rpaths = Utils.safe_popen_read("/usr/bin/otool", "-l", dylib)
+    if rpaths.exclude?(tvmlib)
+      system "/usr/bin/install_name_tool", "-add_rpath", tvmlib, dylib
+      system "/usr/bin/codesign", "--force", "--sign", "-", dylib
     end
+
+    record = "#{dist_dirs.first}/RECORD"
+    if !File.exist?(record) || File.read(record).exclude?("libxgrammar_bindings.dylib")
+      File.open(record, "a") { |f| f.puts "xgrammar/libxgrammar_bindings.dylib,," }
+    end
+
+    system venv_py, "-I", "-c", "import xgrammar; print('xgrammar import OK')"
+    system venv_py, "-I", "-c",
+           "from omlx.backend_guard import require_quicksilver_backend; require_quicksilver_backend()"
   end
 
   def caveats
@@ -174,12 +139,10 @@ class Zeromlx < Formula
            "from omlx.backend_guard import require_quicksilver_backend; " \
            "ver = require_quicksilver_backend(); " \
            "assert '+quicksilver' in ver, ver"
-    system libexec/"bin/python", "-c",
+    system libexec/"bin/python", "-I", "-c",
            "import pathlib, omlx_web; " \
            "assert (pathlib.Path(omlx_web.__file__).parent / 'templates/dashboard.html').is_file()"
-    system libexec/"bin/python", "-c",
+    system libexec/"bin/python", "-I", "-c",
            "from omlx.cli import _brew_service_name; assert _brew_service_name() == 'zeromlx'"
-    system libexec/"bin/python", "-c",
-           "import spacy; spacy.load('en_core_web_sm')"
   end
 end
