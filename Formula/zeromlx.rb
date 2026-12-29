@@ -64,6 +64,25 @@ class Zeromlx < Formula
       venv_py, "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"
     ).chomp
 
+    # `packages/omlx/bin/0mlx` builds the venv in `libexec.staging.<pid>` and
+    # renames it atomically to `libexec`; rewrite dependency console-script
+    # shebangs in `libexec/bin` so scripts like `pip`/`mlx_lm.*` point to `libexec`.
+    staging_prefix = /^#!#{Regexp.escape(libexec.to_s)}\.staging\.\d+(?=\/bin\/)/
+    (libexec/"bin").children.each do |script|
+      next unless script.file? && !script.symlink?
+
+      first_line = script.open("rb", &:gets)
+      next unless first_line&.start_with?("#!")
+
+      content = script.binread
+      updated = content.sub(staging_prefix, "#!#{libexec}")
+      if updated != content
+        mode = script.stat.mode
+        script.atomic_write(updated)
+        script.chmod(mode)
+      end
+    end
+
     # Remove the launcher's temporary .pth pointer to buildpath and install the
     # omlx package itself into libexec with --no-deps --no-build-isolation.
     rm_f "#{site}/_omlx_qpk_tree.pth"
@@ -85,10 +104,23 @@ class Zeromlx < Formula
     return if build.without?("grammar")
 
     # Optional --with-grammar resolves xgrammar/apache-tvm-ffi/torch from PyPI
-    # outside the hash-pinned core lock (documented in option description).
+    # outside the hash-pinned core lock, constrained by every already-installed
+    # core package version so resolution cannot move any core pin.
+    constraints_file = buildpath/"core-constraints.txt"
+    system venv_py, "-I", "-c",
+           "import importlib.metadata as im, pathlib; " \
+           "pins = sorted({f\"{d.metadata['Name']}=={d.version}\" for d in im.distributions() if d.metadata and d.metadata.get('Name')}); " \
+           "pathlib.Path('#{constraints_file}').write_text('\\n'.join(pins) + '\\n', encoding='utf-8')"
     system venv_py, "-I", "-m", "pip", "--isolated", "--no-input", "install",
-           "--no-cache-dir",
+           "--no-cache-dir", "-c", constraints_file,
            "xgrammar==0.2.9", "apache-tvm-ffi==0.1.11", "torch==2.15.0"
+    system venv_py, "-I", "-m", "pip", "--isolated", "--no-input", "check"
+    system venv_py, "-I", "-c",
+           "import importlib.metadata as im, pathlib; " \
+           "want = dict(line.split('==', 1) for line in pathlib.Path('#{constraints_file}').read_text().splitlines() if '==' in line); " \
+           "got = {d.metadata['Name']: d.version for d in im.distributions() if d.metadata and d.metadata.get('Name')}; " \
+           "moved = {k: (v, got.get(k)) for k, v in want.items() if got.get(k) != v}; " \
+           "assert not moved, f'core pins moved by --with-grammar: {moved}'"
 
     ohai "Patching xgrammar macOS arm64 wheel"
     tvmlib = Utils.safe_popen_read(
