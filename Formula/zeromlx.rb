@@ -161,7 +161,8 @@ class Zeromlx < Formula
       Start the server in the foreground:
         0mlx serve --model-dir ~/models
 
-      Or run it as a managed background service:
+      Or run it as a managed background service (`0mlx start` serves ~/.omlx/models
+      until a foreground `0mlx serve --model-dir <path>` has run once):
         0mlx start
     EOS
   end
