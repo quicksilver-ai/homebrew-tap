@@ -188,13 +188,14 @@ class Zeromlx < Formula
   # dylib IDs to `@rpath/<filename>` so `preserve_rpath` keeps them untouched while
   # leaving `@rpath` libraries (including libquicksilver.dylib and mlx) intact.
   def normalize_wheel_dylib_ids
-    macho_magics = ["\xCF\xFA\xED\xFE".b, "\xFE\xED\xFA\xCF".b, "\xCA\xFE\xBA\xBE".b, "\xBE\xBA\xFE\xCA".b]
+    macho_magics = %w[cffaedfe feedfacf cafebabe bebafeca]
     libexec.find do |path|
       next if path.symlink?
       next unless path.file?
 
       magic = path.open("rb") { |f| f.read(4) }
-      next unless macho_magics.include?(magic)
+      next if magic.nil?
+      next unless macho_magics.include?(magic.unpack1("H*"))
 
       hdr = Utils.safe_popen_read("/usr/bin/otool", "-hv", path.to_s)
       next unless hdr.lines.any? { |line| line.split[4] == "DYLIB" }
@@ -205,7 +206,7 @@ class Zeromlx < Formula
       next if dylib_id.start_with?("@rpath", "/usr/lib/swift/libswift")
 
       new_id = "@rpath/#{path.basename}"
-      path.chmod(path.stat.mode | 0o200) unless path.writable?
+      path.chmod(path.stat.mode | 0200) unless path.writable?
       system "/usr/bin/install_name_tool", "-id", new_id, path.to_s
       system "/usr/bin/codesign", "--force", "--sign", "-", path.to_s
     end
