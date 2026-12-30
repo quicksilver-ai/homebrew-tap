@@ -132,28 +132,20 @@ expected_ver=$(ruby -ne 'puts $1 if /^  version "([^"]+)"/' "$test_formula")
 
 current_step="clone-brew"
 # Full isolated copy of the host Homebrew repository (no symlinks into host Library/Homebrew).
+# Do not copy host Library/Homebrew/vendor: we advance this isolated clone to the newest
+# Homebrew/brew release tag so fresh API formulas (e.g. python@3.11) match the brew version,
+# and let brew install its own matching vendor runtime inside $iso_prefix.
 iso_prefix="$work/homebrew"
 git clone --local --no-hardlinks --quiet "$host_brew_repo" "$iso_prefix"
-if [ -d "$host_brew_repo/Library/Homebrew/vendor" ]; then
-  if [ -e "$iso_prefix/Library/Homebrew/vendor" ]; then
-    mv "$iso_prefix/Library/Homebrew/vendor" "$work/orig-vendor"
-  fi
-  cp -R "$host_brew_repo/Library/Homebrew/vendor" "$iso_prefix/Library/Homebrew/vendor"
-fi
 
-# Reuse a cached clone of homebrew-core under $base_abs when present on the host
-# so repeated runs avoid re-cloning ~1.5 GB every time (never touches host repo).
-core_src="$host_brew_repo/Library/Taps/homebrew/homebrew-core"
-core_cache="$base_abs/homebrew-core-cache"
-has_core_tap=0
-if [ -d "$core_src" ]; then
-  if [ ! -d "$core_cache/.git" ]; then
-    git clone --local --no-hardlinks --quiet "$core_src" "$core_cache"
-  fi
-  mkdir -p "$iso_prefix/Library/Taps/homebrew"
-  ln -s "$core_cache" "$iso_prefix/Library/Taps/homebrew/homebrew-core"
-  has_core_tap=1
-fi
+current_step="update-iso-brew"
+latest_brew_tag=$(
+  git ls-remote --tags --refs https://github.com/Homebrew/brew.git 'refs/tags/[0-9]*.[0-9]*.[0-9]*' | \
+    ruby -e 'tags = STDIN.readlines.map { |l| l.split("/").last.strip }.select { |t| t =~ /\A\d+\.\d+\.\d+\z/ }; puts tags.max_by { |t| Gem::Version.new(t) }'
+)
+[ -n "$latest_brew_tag" ] || { echo "FAIL: could not determine latest Homebrew/brew release tag" >&2; exit 1; }
+git -C "$iso_prefix" fetch --quiet https://github.com/Homebrew/brew.git "refs/tags/${latest_brew_tag}:refs/tags/${latest_brew_tag}"
+git -C "$iso_prefix" checkout --quiet --force "refs/tags/${latest_brew_tag}"
 
 mkdir -p "$iso_prefix/Cellar" "$iso_prefix/Caskroom" "$iso_prefix/etc" \
          "$iso_prefix/include" "$iso_prefix/lib" "$iso_prefix/opt" "$iso_prefix/sbin" \
@@ -169,10 +161,11 @@ export HOMEBREW_CELLAR="$iso_prefix/Cellar"
 export HOMEBREW_CACHE="$work/brew-cache"
 export HOMEBREW_NO_AUTO_UPDATE=1
 export HOMEBREW_NO_ANALYTICS=1
-if [ "$has_core_tap" -eq 1 ]; then
-  export HOMEBREW_NO_INSTALL_FROM_API=1
-fi
+export HOMEBREW_NO_ENV_HINTS=1
 mkdir -p "$HOME" "$HOMEBREW_CACHE"
+
+echo "Isolated Homebrew updated to tag $latest_brew_tag:"
+"$iso_prefix/bin/brew" --version
 
 current_step="untrusted-check"
 if "$iso_prefix/bin/brew" trust --help >/dev/null 2>&1; then
