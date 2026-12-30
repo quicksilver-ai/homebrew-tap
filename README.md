@@ -34,10 +34,13 @@ Optional flags: `--with-grammar` (structured output via `xgrammar`), `--with-cus
 
 ## Install `qpk` and `quickdevice`
 
-Both methods install `qpk` and `quickdevice` together on macOS (`darwin-arm64`) and Linux (`linux-x86_64`, `linux-arm64`):
+Both methods install `qpk` and `quickdevice` together on macOS (`darwin-arm64`) and Linux (`linux-x86_64`, `linux-arm64`).
+
+Current Homebrew refuses formulas from third-party taps until you explicitly trust the formula (on older Homebrew versions that do not have `brew trust`, skip that line and run `brew install` directly):
 
 ```sh
 # Option A: Homebrew
+brew trust --formula quicksilver-ai/tap/qpk
 brew install quicksilver-ai/tap/qpk
 
 # Option B: Signed installer script (without Homebrew)
@@ -53,7 +56,13 @@ quickdevice probe
 
 ## Install `qsrv`
 
-This tap ships `qpk` 0.6.0. To get Quicksilver's OpenAI-compatible model server (`qsrv`) today, build it from source as the [quickserve README](https://github.com/quicksilver-ai/quicksilver/blob/main/packages/quickserve/README.md#build-from-source) describes.
+`qsrv` is Quicksilver's OpenAI-compatible model server. `qpk` 0.7.0 or newer installs it ready-built and signed:
+
+```sh
+qpk install qsrv
+```
+
+Run this outside a project. It links `qsrv` into `~/.local/bin`. The [quickserve README](https://github.com/quicksilver-ai/quicksilver/blob/main/packages/quickserve/README.md) shows how to add a model engine and a model.
 
 ## Upgrade
 
