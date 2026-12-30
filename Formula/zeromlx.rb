@@ -2,41 +2,30 @@
 # frozen_string_literal: true
 
 class Zeromlx < Formula
-  desc "0MLX LLM inference server for Apple Silicon (Quicksilver fork of oMLX)"
+  desc "0MLX LLM inference server for Apple Silicon (Quicksilver backend)"
   homepage "https://github.com/quicksilver-ai/omlx"
-  url "https://github.com/quicksilver-ai/omlx/archive/09909d02fe45947277dbea2f8f043e50e0f3072b.tar.gz"
-  version "0.8.9"
-  sha256 "6f59cbe3ec68b567f0cbda6ee6ccedd4df83f1a8afce6419100c5240dde5370f"
+  url "https://github.com/quicksilver-ai/omlx/archive/fb1a46d6a597d288f6dc938c29f2ce87dbb832b5.tar.gz"
+  version "0.8.10"
+  sha256 "f3cdce0975bf17fcdb84771e5710d4520c345fb8334fea29664e782c5a86569e"
   license "Apache-2.0"
 
   head "https://github.com/quicksilver-ai/omlx.git", branch: "main"
 
-  option "with-custom-kernel",
-         "Compile legacy native C++ extensions (requires full Xcode with the Metal toolchain)"
   option "with-grammar",
-         "Install xgrammar for grammar-constrained structured output (requires torch, ~2 GB)"
+         "Install xgrammar for grammar-constrained structured output " \
+         "(resolves xgrammar, apache-tvm-ffi, and torch ~2 GB from PyPI outside the hash-pinned core lock)"
 
-  depends_on "rust" => :build
-  depends_on xcode: :build if build.with?("custom-kernel")
   depends_on arch: :arm64
   depends_on macos: :sequoia
   depends_on "python@3.11"
 
-  # Rewriting the @rpath dylib ID of a prebuilt wheel without header room fails install.
+  # Keep prebuilt wheel Mach-O rpaths and dylib IDs intact (including libquicksilver.dylib).
   preserve_rpath
 
   # macOS 27's `strip` corrupts dynamic offsets in Mach-O libraries
   # (llvm/llvm-project#203678), and Homebrew's cleaning pass strips rpath
   # fixups and dist-info/RECORD files inside the venv. Keep libexec intact.
   skip_clean "libexec"
-
-  # Kokoro's English G2P path uses misaki + spaCy. Bundle the spaCy language
-  # model so the first TTS request does not download into the Homebrew venv at runtime.
-  resource "en-core-web-sm" do
-    url "https://github.com/explosion/spacy-models/releases/download/" \
-        "en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl"
-    sha256 "1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85"
-  end
 
   service do
     run [opt_bin/"0mlx", "serve"]
@@ -50,150 +39,192 @@ class Zeromlx < Formula
   end
 
   def install
-    python3 = formula_opt_bin("python@3.11")/"python3.11"
-    system python3, "-m", "venv", libexec
-
-    ENV.append "LDFLAGS", "-Wl,-headerpad_max_install_names"
-    ENV.append "RUSTFLAGS", "-C link-arg=-Wl,-headerpad_max_install_names"
-
-    no_binary = "cohere_melody,pydantic-core,rpds-py,tiktoken"
-    pip_flags = []
-    if MacOS.version >= "27"
-      no_binary += ",tokenizers"
-      ENV["CARGO_PROFILE_RELEASE_STRIP"] = "false"
-      ENV["MATURIN_STRIP"] = "false"
-      pip_flags << "--no-cache-dir"
+    if MacOS.full_version < "27.2"
+      odie "0MLX with Quicksilver Metal wheels requires macOS 27.2 or newer " \
+           "(detected macOS #{MacOS.full_version})."
     end
 
-    pip_install = [libexec/"bin/pip", "install", *pip_flags, "--no-binary", no_binary]
+    launcher = buildpath/"packages/omlx/bin/0mlx"
+    odie "missing Quickpack launcher #{launcher}" unless launcher.exist?
 
-    if build.with?("custom-kernel")
-      unless quiet_system("/usr/bin/xcrun", "metal", "--version")
-        odie <<~EOS
-          --with-custom-kernel requires the Metal compiler, but `xcrun metal --version` failed.
-          Install the Xcode Metal toolchain:
-
-            xcodebuild -downloadComponent MetalToolchain
-
-          Or install 0MLX without legacy native C++ extensions (0MLX's mx.fast.metal_kernel
-          ports work out of the box):
-
-            brew install quicksilver-ai/tap/zeromlx
-        EOS
-      end
-
-      if (buildpath/"omlx/custom_kernels").glob("*/csrc").none?(&:directory?)
-        odie "--with-custom-kernel requires custom kernel C++ sources"
-      end
-
-      ENV["OMLX_WITH_CUSTOM_KERNEL"] = "1"
-      ENV.append "CMAKE_ARGS", "-DPython_EXECUTABLE=#{libexec}/bin/python"
+    # Single-owner provisioning: delegate venv creation, hash-pinned pip==26.3.1
+    # bootstrap, PEP 517 build backends, hash-pinned runtime dependencies (including
+    # the cp311 mlx-v0.33.0-qs.1 wheel with --no-build-isolation and
+    # SETUPTOOLS_SCM_PRETEND_VERSION_FOR_MLX_LM), and fail-closed Quicksilver guard
+    # directly to packages/omlx/bin/0mlx so qpk and Homebrew cannot drift.
+    # Point HOME/XDG_CACHE_HOME inside buildpath because Homebrew's build sandbox
+    # denies access to the user's real HOME (`sandbox.deny_read_home`).
+    brew_home = buildpath/".brew_home"
+    brew_home.mkpath
+    with_env(
+      HOME:             brew_home.to_s,
+      XDG_CACHE_HOME:   (brew_home/".cache").to_s,
+      ZEROMLX_PYTHON:   (formula_opt_bin("python@3.11")/"python3.11").to_s,
+      ZEROMLX_VENV_DIR: libexec.to_s,
+    ) do
+      system "/bin/sh", launcher, "--version"
     end
 
-    extras = build.with?("grammar") ? "audio,cluster,grammar" : "audio,cluster"
-    system(*pip_install, "#{buildpath}[#{extras}]")
-
-    if build.with?("custom-kernel")
-      Dir.chdir(libexec) do
-        verify_custom_kernels(libexec/"bin/python")
-      end
-    end
-
-    spacy_model_wheel = buildpath/"en_core_web_sm-3.8.0-py3-none-any.whl"
-    cp resource("en-core-web-sm").cached_download, spacy_model_wheel
-    system libexec/"bin/pip", "install", "--no-deps", spacy_model_wheel
-    system libexec/"bin/python", "-c", "import spacy; spacy.load('en_core_web_sm')"
-
-    bin.install_symlink libexec/"bin/0mlx"
-
-    return if build.without?("grammar") && build.without?("custom-kernel")
-
-    python = libexec/"bin/python"
+    venv_py = libexec/"bin/python"
     site = Utils.safe_popen_read(
-      python, "-c", "import site; print(site.getsitepackages()[0])"
+      venv_py, "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"
     ).chomp
 
-    if build.with?("grammar")
-      ohai "Patching xgrammar macOS arm64 wheel"
-      tvmlib = Utils.safe_popen_read(
-        python, "-c",
-        "import os, tvm_ffi; print(os.path.join(os.path.dirname(tvm_ffi.__file__), 'lib'))"
-      ).chomp
-      dylib = "#{site}/xgrammar/libxgrammar_bindings.dylib"
-      dist_dirs = Dir["#{site}/xgrammar-*.dist-info"]
+    # `packages/omlx/bin/0mlx` builds the venv in `libexec.staging.<pid>` and
+    # renames it atomically to `libexec`; rewrite dependency console-script
+    # shebangs in `libexec/bin` so scripts like `pip`/`mlx_lm.*` point to `libexec`.
+    libexec_variants = [libexec.to_s, libexec.realpath.to_s].uniq.map { |p| Regexp.escape(p) }.join("|")
+    staging_prefix = %r{^#!(?:#{libexec_variants})\.staging\.\d+(?=/bin/)}
+    (libexec/"bin").children.each do |script|
+      next if script.symlink?
+      next unless script.file?
 
-      odie "xgrammar dylib not found at #{dylib}" unless File.exist?(dylib)
-      odie "xgrammar dist-info not found under #{site}" if dist_dirs.empty?
+      first_line = script.open("rb", &:gets)
+      next unless first_line&.start_with?("#!")
 
-      rpaths = Utils.safe_popen_read("/usr/bin/otool", "-l", dylib)
-      if rpaths.exclude?(tvmlib)
-        system "/usr/bin/install_name_tool", "-add_rpath", tvmlib, dylib
-        system "/usr/bin/codesign", "--force", "--sign", "-", dylib
-      end
+      content = script.binread
+      updated = content.sub(staging_prefix, "#!#{libexec}")
+      next if updated == content
 
-      record = "#{dist_dirs.first}/RECORD"
-      if !File.exist?(record) || File.read(record).exclude?("libxgrammar_bindings.dylib")
-        File.open(record, "a") { |f| f.puts "xgrammar/libxgrammar_bindings.dylib,," }
-      end
-
-      system python, "-c", "import xgrammar; print('xgrammar import OK')"
+      mode = script.stat.mode
+      script.atomic_write(updated)
+      script.chmod(mode)
     end
 
-    if build.with?("custom-kernel")
-      ohai "Adding mlx rpath to custom kernel binaries"
-      mlx_lib = Utils.safe_popen_read(
-        python, "-c",
-        "import os, mlx.core; print(os.path.join(os.path.dirname(mlx.core.__file__), 'lib'))"
-      ).chomp
-      odie "mlx lib dir not found at #{mlx_lib}" unless File.directory?(mlx_lib)
-      binaries = Dir["#{site}/omlx/custom_kernels/*/{_ext*.so,lib*_kernel_ops.dylib}"]
-      odie "no custom kernel binaries under #{site}/omlx/custom_kernels" if binaries.empty?
+    # Remove the launcher's temporary .pth pointer to buildpath and install the
+    # omlx package itself into libexec with --no-deps --no-build-isolation.
+    pth_file = Pathname("#{site}/_omlx_qpk_tree.pth")
+    rm(pth_file) if pth_file.exist?
+    system venv_py, "-I", "-m", "pip", "--isolated", "--no-input", "install",
+           "--no-cache-dir", "--no-deps", "--no-build-isolation",
+           buildpath
 
-      binaries.each do |lib|
-        next if Utils.safe_popen_read("/usr/bin/otool", "-l", lib).include?(mlx_lib)
+    # Fail closed if Quicksilver MLX (+quicksilver) is not active, mlx-metal leaked in,
+    # or omlx resolves outside libexec.
+    system venv_py, "-I", "-c",
+           "import pathlib, omlx; " \
+           "from omlx.backend_guard import require_quicksilver_backend; " \
+           "ver = require_quicksilver_backend(); " \
+           "assert '+quicksilver' in ver, ver; " \
+           "omlx_p = pathlib.Path(omlx.__file__).resolve(); " \
+           "assert omlx_p.is_relative_to(pathlib.Path('#{libexec}').resolve()), omlx_p"
 
-        system "/usr/bin/install_name_tool", "-add_rpath", mlx_lib, lib
-        system "/usr/bin/codesign", "--force", "--sign", "-", lib
-      end
+    bin.install_symlink libexec/"bin/0mlx"
+    normalize_wheel_dylib_ids
 
-      verify_custom_kernels(python)
+    return if build.without?("grammar")
+
+    # Optional --with-grammar resolves xgrammar/apache-tvm-ffi/torch from PyPI
+    # outside the hash-pinned core lock, constrained by every already-installed
+    # core package version so resolution cannot move any core pin.
+    constraints_file = buildpath/"core-constraints.txt"
+    system venv_py, "-I", "-c",
+           "import importlib.metadata as im, pathlib; " \
+           "pins = sorted({f\"{d.metadata['Name']}=={d.version}\" " \
+           "for d in im.distributions() if d.metadata and d.metadata.get('Name')}); " \
+           "pathlib.Path('#{constraints_file}').write_text('\\n'.join(pins) + '\\n', encoding='utf-8')"
+    system venv_py, "-I", "-m", "pip", "--isolated", "--no-input", "install",
+           "--no-cache-dir", "-c", constraints_file,
+           "xgrammar==0.2.9", "apache-tvm-ffi==0.1.11", "torch==2.15.0"
+    system venv_py, "-I", "-m", "pip", "--isolated", "--no-input", "check"
+    system venv_py, "-I", "-c",
+           "import importlib.metadata as im, pathlib; " \
+           "lines = pathlib.Path('#{constraints_file}').read_text().splitlines(); " \
+           "want = dict(line.split('==', 1) for line in lines if '==' in line); " \
+           "got = {d.metadata['Name']: d.version " \
+           "for d in im.distributions() if d.metadata and d.metadata.get('Name')}; " \
+           "moved = {k: (v, got.get(k)) for k, v in want.items() if got.get(k) != v}; " \
+           "assert not moved, f'core pins moved by --with-grammar: {moved}'"
+
+    ohai "Patching xgrammar macOS arm64 wheel"
+    tvmlib = Utils.safe_popen_read(
+      venv_py, "-I", "-c",
+      "import os, tvm_ffi; print(os.path.join(os.path.dirname(tvm_ffi.__file__), 'lib'))"
+    ).chomp
+    dylib = "#{site}/xgrammar/libxgrammar_bindings.dylib"
+    dist_dirs = Dir["#{site}/xgrammar-*.dist-info"]
+
+    odie "xgrammar dylib not found at #{dylib}" unless File.exist?(dylib)
+    odie "xgrammar dist-info not found under #{site}" if dist_dirs.empty?
+
+    rpaths = Utils.safe_popen_read("/usr/bin/otool", "-l", dylib)
+    if rpaths.exclude?(tvmlib)
+      system "/usr/bin/install_name_tool", "-add_rpath", tvmlib, dylib
+      system "/usr/bin/codesign", "--force", "--sign", "-", dylib
     end
+
+    record = "#{dist_dirs.first}/RECORD"
+    if !File.exist?(record) || File.read(record).exclude?("libxgrammar_bindings.dylib")
+      File.open(record, "a") { |f| f.puts "xgrammar/libxgrammar_bindings.dylib,," }
+    end
+
+    system venv_py, "-I", "-c", "import xgrammar; print('xgrammar import OK')"
+    system venv_py, "-I", "-c",
+           "from omlx.backend_guard import require_quicksilver_backend; require_quicksilver_backend()"
+    normalize_wheel_dylib_ids
   end
 
   def caveats
     <<~EOS
-      0MLX has been installed as `0mlx` (using ported mx.fast.metal_kernel kernels).
+      0MLX has been installed as `0mlx` running on Quicksilver (libquicksilver.dylib)
+      with the offline `/admin` web UI, from the same hash-pinned core lock as
+      Quickpack (`qpk`).
+
+      Note: The core lock covers LLM/VLM serving and omits optional `[audio]`
+      packages (spacy, misaki, en_core_web_sm for Kokoro English TTS) and
+      `[cluster]` mDNS discovery (zeroconf).
 
       Start the server in the foreground:
         0mlx serve --model-dir ~/models
 
-      Or run it as a managed background service:
+      Or run it as a managed background service (`0mlx start` serves ~/.omlx/models
+      until a foreground `0mlx serve --model-dir <path>` has run once):
         0mlx start
-
-      To run 0MLX on Quicksilver (libquicksilver), see:
-        https://github.com/quicksilver-ai/omlx#run-0mlx-on-quicksilver
     EOS
   end
 
-  def verify_custom_kernels(python)
-    system python, "-c", <<~PYTHON
-      from omlx.custom_kernels import native_kernel_status
-      status = native_kernel_status()
-      failed = {name: report["import_error"] for name, report in status.items()
-                if not report["available"]}
-      assert status and not failed, failed
-    PYTHON
+  # Wheel dylibs packed by delocate carry `/DLC/...` or relative install IDs without
+  # Mach-O header room for Homebrew's long absolute Cellar path. Rewrite non-@rpath
+  # dylib IDs to `@rpath/<filename>` so `preserve_rpath` keeps them untouched while
+  # leaving `@rpath` libraries (including libquicksilver.dylib and mlx) intact.
+  def normalize_wheel_dylib_ids
+    macho_magics = %w[cffaedfe feedfacf cafebabe bebafeca]
+    libexec.find do |path|
+      next if path.symlink?
+      next unless path.file?
+
+      magic = path.open("rb") { |f| f.read(4) }
+      next if magic.nil?
+      next unless macho_magics.include?(magic.unpack1("H*"))
+
+      hdr = Utils.safe_popen_read("/usr/bin/otool", "-hv", path.to_s)
+      next unless hdr.lines.any? { |line| line.split[4] == "DYLIB" }
+
+      id_lines = Utils.safe_popen_read("/usr/bin/otool", "-D", path.to_s).lines.map(&:strip)
+      dylib_id = id_lines.find { |line| !line.empty? && !line.end_with?(":") }
+      next if dylib_id.nil?
+      next if dylib_id.start_with?("@rpath", "/usr/lib/swift/libswift")
+
+      new_id = "@rpath/#{path.basename}"
+      path.chmod(path.stat.mode | 0200) unless path.writable?
+      system "/usr/bin/install_name_tool", "-id", new_id, path.to_s
+      system "/usr/bin/codesign", "--force", "--sign", "-", path.to_s
+    end
   end
 
   test do
     assert_match version.to_s, shell_output("#{bin}/0mlx --version")
-    system libexec/"bin/python", "-c",
+    system libexec/"bin/python", "-I", "-c",
+           "from PIL import Image; import cv2, scipy, sounddevice; " \
+           "from omlx.backend_guard import require_quicksilver_backend; " \
+           "ver = require_quicksilver_backend(); " \
+           "assert '+quicksilver' in ver, ver"
+    system libexec/"bin/python", "-I", "-c",
            "import pathlib, omlx_web; " \
-           "assert (pathlib.Path(omlx_web.__file__).parent / 'templates/dashboard.html').is_file()"
-    system libexec/"bin/python", "-c",
+           "web = pathlib.Path(omlx_web.__file__).parent; " \
+           "assert (web / 'templates/dashboard.html').is_file(); " \
+           "assert (web / 'THIRD-PARTY-LICENSES.txt').is_file()"
+    system libexec/"bin/python", "-I", "-c",
            "from omlx.cli import _brew_service_name; assert _brew_service_name() == 'zeromlx'"
-    system libexec/"bin/python", "-c",
-           "import spacy; spacy.load('en_core_web_sm')"
-    verify_custom_kernels(libexec/"bin/python") if build.with?("custom-kernel")
   end
 end
