@@ -34,10 +34,13 @@ Optional flags: `--with-grammar` (structured output via `xgrammar`), `--with-cus
 
 ## Install `qpk` and `quickdevice`
 
-Both methods install `qpk` and `quickdevice` together on macOS (`darwin-arm64`) and Linux (`linux-x86_64`, `linux-arm64`):
+Both methods install `qpk` and `quickdevice` together on macOS (`darwin-arm64`) and Linux (`linux-x86_64`, `linux-arm64`).
+
+Current Homebrew refuses formulas from third-party taps until you explicitly trust the formula (on older Homebrew versions that do not have `brew trust`, skip that line and run `brew install` directly):
 
 ```sh
 # Option A: Homebrew
+brew trust --formula quicksilver-ai/tap/qpk
 brew install quicksilver-ai/tap/qpk
 
 # Option B: Signed installer script (without Homebrew)

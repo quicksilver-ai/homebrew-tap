@@ -4,7 +4,8 @@
 # placed OUTSIDE temp folders (so macOS Homebrew sandbox permits installation)
 # without mutating the host's live Homebrew repo, vendor gems, Cellar, or ~/.local/bin.
 #
-# Runs: brew audit --strict --online --new, brew install, brew test, brew uninstall,
+# Runs: an untrusted-tap check (what a user sees before `brew trust`), brew trust --formula
+# in the isolated HOME, brew audit --strict --online --new, brew install, brew test, brew uninstall,
 # verifies host Cellar, Library/Homebrew/vendor, and git status are unchanged, and
 # always prints a final line: `RESULT PASS` or `RESULT FAIL <step>`.
 #
@@ -143,6 +144,7 @@ mkdir -p "$iso_prefix/Cellar" "$iso_prefix/Caskroom" "$iso_prefix/etc" \
 cp "$test_formula" "$iso_prefix/Library/Taps/quicksilver-ai/homebrew-tap/Formula/qpk.rb"
 
 export HOME="$work/home"
+unset XDG_CONFIG_HOME # brew trust must not write into the host's configuration
 export HOMEBREW_PREFIX="$iso_prefix"
 export HOMEBREW_REPOSITORY="$iso_prefix"
 export HOMEBREW_CELLAR="$iso_prefix/Cellar"
@@ -151,6 +153,27 @@ export HOMEBREW_NO_AUTO_UPDATE=1
 export HOMEBREW_NO_ANALYTICS=1
 export HOMEBREW_NO_INSTALL_FROM_API=1
 mkdir -p "$HOME" "$HOMEBREW_CACHE"
+
+current_step="untrusted-check"
+if "$iso_prefix/bin/brew" trust --help >/dev/null 2>&1; then
+  untrusted_log="$work/untrusted-audit.log"
+  if "$iso_prefix/bin/brew" audit --strict quicksilver-ai/tap/qpk >"$untrusted_log" 2>&1; then
+    echo "NOTE: brew audit succeeded without explicit trust on this Homebrew build"
+  else
+    echo "PASS: untrusted tap refusal observed before brew trust:"
+    cat "$untrusted_log"
+    if ! grep -qi "untrusted tap" "$untrusted_log"; then
+      echo "FAIL: expected untrusted-tap refusal message before brew trust" >&2
+      exit 1
+    fi
+  fi
+
+  current_step="trust"
+  "$iso_prefix/bin/brew" trust --formula quicksilver-ai/tap/qpk
+  echo "PASS: brew trust --formula quicksilver-ai/tap/qpk (isolated HOME)"
+else
+  echo "NOTE: brew trust subcommand not present on this Homebrew version"
+fi
 
 current_step="audit"
 if [ "$offline_audit" -eq 1 ] || [ -n "$override_url" ]; then
