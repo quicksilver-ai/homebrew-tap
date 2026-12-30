@@ -4,9 +4,9 @@
 class Zeromlx < Formula
   desc "0MLX LLM inference server for Apple Silicon (Quicksilver backend)"
   homepage "https://github.com/quicksilver-ai/omlx"
-  url "https://github.com/quicksilver-ai/omlx/archive/<OMLX_RELEASE_COMMIT>.tar.gz"
-  version "0.8.9"
-  sha256 "<OMLX_RELEASE_TARBALL_SHA256>"
+  url "https://github.com/quicksilver-ai/omlx/archive/fb1a46d6a597d288f6dc938c29f2ce87dbb832b5.tar.gz"
+  version "0.8.10"
+  sha256 "f3cdce0975bf17fcdb84771e5710d4520c345fb8334fea29664e782c5a86569e"
   license "Apache-2.0"
 
   head "https://github.com/quicksilver-ai/omlx.git", branch: "main"
@@ -152,7 +152,8 @@ class Zeromlx < Formula
   def caveats
     <<~EOS
       0MLX has been installed as `0mlx` running on Quicksilver (libquicksilver.dylib)
-      from the same hash-pinned core lock as Quickpack (`qpk`).
+      with the offline `/admin` web UI, from the same hash-pinned core lock as
+      Quickpack (`qpk`).
 
       Note: The core lock covers LLM/VLM serving and omits optional `[audio]`
       packages (spacy, misaki, en_core_web_sm for Kokoro English TTS) and
@@ -175,7 +176,9 @@ class Zeromlx < Formula
            "assert '+quicksilver' in ver, ver"
     system libexec/"bin/python", "-I", "-c",
            "import pathlib, omlx_web; " \
-           "assert (pathlib.Path(omlx_web.__file__).parent / 'templates/dashboard.html').is_file()"
+           "web = pathlib.Path(omlx_web.__file__).parent; " \
+           "assert (web / 'templates/dashboard.html').is_file(); " \
+           "assert (web / 'THIRD-PARTY-LICENSES.txt').is_file()"
     system libexec/"bin/python", "-I", "-c",
            "from omlx.cli import _brew_service_name; assert _brew_service_name() == 'zeromlx'"
   end

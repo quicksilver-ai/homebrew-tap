@@ -18,7 +18,10 @@ Official Homebrew tap for Quicksilver tools (`qpk`, `quickdevice`, and `0mlx`).
 
 ## Install `0mlx` (`zeromlx`)
 
+Current Homebrew refuses formulas from third-party taps until you explicitly trust the formula (on older Homebrew versions that do not have `brew trust`, skip the first line and run `brew install` directly):
+
 ```sh
+brew trust --formula quicksilver-ai/tap/zeromlx
 brew install quicksilver-ai/tap/zeromlx
 
 # Run as a managed background service (auto-restarts on crash)
@@ -28,7 +31,9 @@ brew install quicksilver-ai/tap/zeromlx
 0mlx serve --model-dir ~/models
 ```
 
-Optional flags: `--with-grammar` (structured output via `xgrammar`), `--with-custom-kernel` (legacy native C++ extensions; requires full Xcode).
+The Homebrew install runs on Quicksilver (`libquicksilver.dylib`) and includes the offline `/admin` web UI. Quickpack (`qpk`) installs the API-only closure without `/admin`.
+
+Optional flags: `--with-grammar` (structured output via `xgrammar`; pulls `xgrammar`, `apache-tvm-ffi`, and `torch` ~2 GB from PyPI constrained to the core lock).
 
 > Homebrew formula names cannot start with a digit in Ruby, so install by the formula name `quicksilver-ai/tap/zeromlx` (`Formula/zeromlx.rb`), which installs the `0mlx` binary.
 
