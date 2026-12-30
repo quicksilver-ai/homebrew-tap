@@ -110,6 +110,7 @@ class Zeromlx < Formula
            "assert omlx_p.is_relative_to(pathlib.Path('#{libexec}').resolve()), omlx_p"
 
     bin.install_symlink libexec/"bin/0mlx"
+    normalize_wheel_dylib_ids
 
     return if build.without?("grammar")
 
@@ -160,6 +161,7 @@ class Zeromlx < Formula
     system venv_py, "-I", "-c", "import xgrammar; print('xgrammar import OK')"
     system venv_py, "-I", "-c",
            "from omlx.backend_guard import require_quicksilver_backend; require_quicksilver_backend()"
+    normalize_wheel_dylib_ids
   end
 
   def caveats
@@ -181,9 +183,38 @@ class Zeromlx < Formula
     EOS
   end
 
+  # Wheel dylibs packed by delocate carry `/DLC/...` or relative install IDs without
+  # Mach-O header room for Homebrew's long absolute Cellar path. Rewrite non-@rpath
+  # dylib IDs to `@rpath/<filename>` so `preserve_rpath` keeps them untouched while
+  # leaving `@rpath` libraries (including libquicksilver.dylib and mlx) intact.
+  def normalize_wheel_dylib_ids
+    macho_magics = ["\xCF\xFA\xED\xFE".b, "\xFE\xED\xFA\xCF".b, "\xCA\xFE\xBA\xBE".b, "\xBE\xBA\xFE\xCA".b]
+    libexec.find do |path|
+      next if path.symlink?
+      next unless path.file?
+
+      magic = path.open("rb") { |f| f.read(4) }
+      next unless macho_magics.include?(magic)
+
+      hdr = Utils.safe_popen_read("/usr/bin/otool", "-hv", path.to_s)
+      next unless hdr.lines.any? { |line| line.split[4] == "DYLIB" }
+
+      id_lines = Utils.safe_popen_read("/usr/bin/otool", "-D", path.to_s).lines.map(&:strip)
+      dylib_id = id_lines.find { |line| !line.empty? && !line.end_with?(":") }
+      next if dylib_id.nil?
+      next if dylib_id.start_with?("@rpath", "/usr/lib/swift/libswift")
+
+      new_id = "@rpath/#{path.basename}"
+      path.chmod(path.stat.mode | 0o200) unless path.writable?
+      system "/usr/bin/install_name_tool", "-id", new_id, path.to_s
+      system "/usr/bin/codesign", "--force", "--sign", "-", path.to_s
+    end
+  end
+
   test do
     assert_match version.to_s, shell_output("#{bin}/0mlx --version")
     system libexec/"bin/python", "-I", "-c",
+           "from PIL import Image; import cv2, scipy, sounddevice; " \
            "from omlx.backend_guard import require_quicksilver_backend; " \
            "ver = require_quicksilver_backend(); " \
            "assert '+quicksilver' in ver, ver"
