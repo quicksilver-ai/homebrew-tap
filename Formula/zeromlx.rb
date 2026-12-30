@@ -67,25 +67,27 @@ class Zeromlx < Formula
     # `packages/omlx/bin/0mlx` builds the venv in `libexec.staging.<pid>` and
     # renames it atomically to `libexec`; rewrite dependency console-script
     # shebangs in `libexec/bin` so scripts like `pip`/`mlx_lm.*` point to `libexec`.
-    staging_prefix = /^#!#{Regexp.escape(libexec.to_s)}\.staging\.\d+(?=\/bin\/)/
+    staging_prefix = %r{^#!#{Regexp.escape(libexec.to_s)}\.staging\.\d+(?=/bin/)}
     (libexec/"bin").children.each do |script|
-      next unless script.file? && !script.symlink?
+      next if script.symlink?
+      next unless script.file?
 
       first_line = script.open("rb", &:gets)
       next unless first_line&.start_with?("#!")
 
       content = script.binread
       updated = content.sub(staging_prefix, "#!#{libexec}")
-      if updated != content
-        mode = script.stat.mode
-        script.atomic_write(updated)
-        script.chmod(mode)
-      end
+      next if updated == content
+
+      mode = script.stat.mode
+      script.atomic_write(updated)
+      script.chmod(mode)
     end
 
     # Remove the launcher's temporary .pth pointer to buildpath and install the
     # omlx package itself into libexec with --no-deps --no-build-isolation.
-    rm_f "#{site}/_omlx_qpk_tree.pth"
+    pth_file = Pathname("#{site}/_omlx_qpk_tree.pth")
+    rm(pth_file) if pth_file.exist?
     system venv_py, "-I", "-m", "pip", "--isolated", "--no-input", "install",
            "--no-cache-dir", "--no-deps", "--no-build-isolation",
            buildpath
@@ -97,7 +99,8 @@ class Zeromlx < Formula
            "from omlx.backend_guard import require_quicksilver_backend; " \
            "ver = require_quicksilver_backend(); " \
            "assert '+quicksilver' in ver, ver; " \
-           "assert pathlib.Path(omlx.__file__).resolve().is_relative_to(pathlib.Path('#{libexec}').resolve()), omlx.__file__"
+           "omlx_p = pathlib.Path(omlx.__file__).resolve(); " \
+           "assert omlx_p.is_relative_to(pathlib.Path('#{libexec}').resolve()), omlx_p"
 
     bin.install_symlink libexec/"bin/0mlx"
 
@@ -109,7 +112,8 @@ class Zeromlx < Formula
     constraints_file = buildpath/"core-constraints.txt"
     system venv_py, "-I", "-c",
            "import importlib.metadata as im, pathlib; " \
-           "pins = sorted({f\"{d.metadata['Name']}=={d.version}\" for d in im.distributions() if d.metadata and d.metadata.get('Name')}); " \
+           "pins = sorted({f\"{d.metadata['Name']}=={d.version}\" " \
+           "for d in im.distributions() if d.metadata and d.metadata.get('Name')}); " \
            "pathlib.Path('#{constraints_file}').write_text('\\n'.join(pins) + '\\n', encoding='utf-8')"
     system venv_py, "-I", "-m", "pip", "--isolated", "--no-input", "install",
            "--no-cache-dir", "-c", constraints_file,
@@ -117,8 +121,10 @@ class Zeromlx < Formula
     system venv_py, "-I", "-m", "pip", "--isolated", "--no-input", "check"
     system venv_py, "-I", "-c",
            "import importlib.metadata as im, pathlib; " \
-           "want = dict(line.split('==', 1) for line in pathlib.Path('#{constraints_file}').read_text().splitlines() if '==' in line); " \
-           "got = {d.metadata['Name']: d.version for d in im.distributions() if d.metadata and d.metadata.get('Name')}; " \
+           "lines = pathlib.Path('#{constraints_file}').read_text().splitlines(); " \
+           "want = dict(line.split('==', 1) for line in lines if '==' in line); " \
+           "got = {d.metadata['Name']: d.version " \
+           "for d in im.distributions() if d.metadata and d.metadata.get('Name')}; " \
            "moved = {k: (v, got.get(k)) for k, v in want.items() if got.get(k) != v}; " \
            "assert not moved, f'core pins moved by --with-grammar: {moved}'"
 

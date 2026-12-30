@@ -162,6 +162,7 @@ mkdir -p "$iso_prefix/Cellar" "$iso_prefix/Caskroom" "$iso_prefix/etc" \
 cp "$test_formula" "$iso_prefix/Library/Taps/quicksilver-ai/homebrew-tap/Formula/zeromlx.rb"
 
 export HOME="$work/home"
+unset XDG_CONFIG_HOME
 export HOMEBREW_PREFIX="$iso_prefix"
 export HOMEBREW_REPOSITORY="$iso_prefix"
 export HOMEBREW_CELLAR="$iso_prefix/Cellar"
@@ -194,11 +195,19 @@ else
   echo "NOTE: brew trust subcommand not present on this Homebrew version"
 fi
 
+failures=()
+
 current_step="audit"
 if [ "$offline_audit" -eq 1 ] || [ -n "$override_url" ]; then
-  "$iso_prefix/bin/brew" audit --strict quicksilver-ai/tap/zeromlx
+  if ! "$iso_prefix/bin/brew" audit --strict quicksilver-ai/tap/zeromlx; then
+    echo "FAIL: brew audit --strict failed (continuing to install/test/serve/uninstall to surface all issues in one run)" >&2
+    failures+=("audit")
+  fi
 else
-  "$iso_prefix/bin/brew" audit --strict --online quicksilver-ai/tap/zeromlx
+  if ! "$iso_prefix/bin/brew" audit --strict --online quicksilver-ai/tap/zeromlx; then
+    echo "FAIL: brew audit --strict --online failed (continuing to install/test/serve/uninstall to surface all issues in one run)" >&2
+    failures+=("audit")
+  fi
 fi
 
 current_step="install"
@@ -313,6 +322,12 @@ if [ "$host_vendor_before" != "$host_vendor_after" ]; then
 fi
 if [ "$host_git_before" != "$host_git_after" ]; then
   echo "FAIL: host Homebrew git status changed" >&2
+  exit 1
+fi
+
+if [ "${#failures[@]}" -gt 0 ]; then
+  current_step="${failures[*]}"
+  echo "FAIL: recorded failure(s): ${failures[*]}" >&2
   exit 1
 fi
 
