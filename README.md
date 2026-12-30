@@ -18,10 +18,7 @@ Official Homebrew tap for Quicksilver tools (`qpk`, `quickdevice`, and `0mlx`).
 
 ## Install `0mlx` (`zeromlx`)
 
-Current Homebrew refuses formulas from third-party taps until you explicitly trust the formula (on older Homebrew versions that do not have `brew trust`, skip the first line and run `brew install` directly):
-
 ```sh
-brew trust --formula quicksilver-ai/tap/zeromlx
 brew install quicksilver-ai/tap/zeromlx
 
 # Run as a managed background service (auto-restarts on crash)
@@ -30,6 +27,8 @@ brew install quicksilver-ai/tap/zeromlx
 # Or run in the foreground
 0mlx serve --model-dir ~/models
 ```
+
+With the full name, Homebrew trusts only this formula, and it can ask you to confirm. If Homebrew refuses to load the formula because the tap is not trusted, run `brew trust --formula quicksilver-ai/tap/zeromlx` and try again.
 
 The Homebrew install runs on Quicksilver (`libquicksilver.dylib`) and includes the offline `/admin` web UI. Quickpack (`qpk`) installs the API-only closure without `/admin`.
 
@@ -41,16 +40,15 @@ Optional flags: `--with-grammar` (structured output via `xgrammar`; pulls `xgram
 
 Both methods install `qpk` and `quickdevice` together on macOS (`darwin-arm64`) and Linux (`linux-x86_64`, `linux-arm64`).
 
-Current Homebrew refuses formulas from third-party taps until you explicitly trust the formula (on older Homebrew versions that do not have `brew trust`, skip that line and run `brew install` directly):
-
 ```sh
 # Option A: Homebrew
-brew trust --formula quicksilver-ai/tap/qpk
 brew install quicksilver-ai/tap/qpk
 
 # Option B: Signed installer script (without Homebrew)
 curl -fsSL https://raw.githubusercontent.com/quicksilver-ai/quicksilver/main/scripts/install-qpk.sh | sh
 ```
+
+With the full name, Homebrew trusts only this formula, and it can ask you to confirm. If Homebrew refuses to load the formula because the tap is not trusted, run `brew trust --formula quicksilver-ai/tap/qpk` and try again.
 
 Verify the install:
 
