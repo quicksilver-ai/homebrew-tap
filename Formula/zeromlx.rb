@@ -39,8 +39,9 @@ class Zeromlx < Formula
   end
 
   def install
-    if MacOS.version < "27.2"
-      odie "0MLX with Quicksilver Metal wheels requires macOS 27.2 or newer (detected macOS #{MacOS.version})."
+    if MacOS.full_version < "27.2"
+      odie "0MLX with Quicksilver Metal wheels requires macOS 27.2 or newer " \
+           "(detected macOS #{MacOS.full_version})."
     end
 
     launcher = buildpath/"packages/omlx/bin/0mlx"
@@ -51,13 +52,18 @@ class Zeromlx < Formula
     # the cp311 mlx-v0.33.0-qs.1 wheel with --no-build-isolation and
     # SETUPTOOLS_SCM_PRETEND_VERSION_FOR_MLX_LM), and fail-closed Quicksilver guard
     # directly to packages/omlx/bin/0mlx so qpk and Homebrew cannot drift.
-    system(
-      {
-        "ZEROMLX_PYTHON"   => (formula_opt_bin("python@3.11")/"python3.11").to_s,
-        "ZEROMLX_VENV_DIR" => libexec.to_s,
-      },
-      "/bin/sh", launcher, "--version"
-    )
+    # Point HOME/XDG_CACHE_HOME inside buildpath because Homebrew's build sandbox
+    # denies access to the user's real HOME (`sandbox.deny_read_home`).
+    brew_home = buildpath/".brew_home"
+    brew_home.mkpath
+    with_env(
+      HOME:             brew_home.to_s,
+      XDG_CACHE_HOME:   (brew_home/".cache").to_s,
+      ZEROMLX_PYTHON:   (formula_opt_bin("python@3.11")/"python3.11").to_s,
+      ZEROMLX_VENV_DIR: libexec.to_s,
+    ) do
+      system "/bin/sh", launcher, "--version"
+    end
 
     venv_py = libexec/"bin/python"
     site = Utils.safe_popen_read(
@@ -67,7 +73,8 @@ class Zeromlx < Formula
     # `packages/omlx/bin/0mlx` builds the venv in `libexec.staging.<pid>` and
     # renames it atomically to `libexec`; rewrite dependency console-script
     # shebangs in `libexec/bin` so scripts like `pip`/`mlx_lm.*` point to `libexec`.
-    staging_prefix = %r{^#!#{Regexp.escape(libexec.to_s)}\.staging\.\d+(?=/bin/)}
+    libexec_variants = [libexec.to_s, libexec.realpath.to_s].uniq.map { |p| Regexp.escape(p) }.join("|")
+    staging_prefix = %r{^#!(?:#{libexec_variants})\.staging\.\d+(?=/bin/)}
     (libexec/"bin").children.each do |script|
       next if script.symlink?
       next unless script.file?
