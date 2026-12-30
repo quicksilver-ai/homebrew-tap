@@ -53,7 +53,13 @@ quickdevice probe
 
 ## Install `qsrv`
 
-This tap ships `qpk` 0.6.0. To get Quicksilver's OpenAI-compatible model server (`qsrv`) today, build it from source as the [quickserve README](https://github.com/quicksilver-ai/quicksilver/blob/main/packages/quickserve/README.md#build-from-source) describes.
+`qsrv` is Quicksilver's OpenAI-compatible model server. `qpk` 0.7.0 or newer installs it ready-built and signed:
+
+```sh
+qpk install qsrv
+```
+
+Run this outside a project. It links `qsrv` into `~/.local/bin`. The [quickserve README](https://github.com/quicksilver-ai/quicksilver/blob/main/packages/quickserve/README.md) shows how to add a model engine and a model.
 
 ## Upgrade
 
