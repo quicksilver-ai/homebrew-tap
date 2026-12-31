@@ -4,7 +4,7 @@
 class Qpk < Formula
   desc "Quickpack package manager and hardware probe CLI for Quicksilver"
   homepage "https://github.com/quicksilver-ai/quicksilver"
-  version "0.7.0"
+  version "0.7.1"
   license "Apache-2.0"
 
   on_macos do
@@ -12,19 +12,19 @@ class Qpk < Formula
 
     on_arm do
       url "https://github.com/quicksilver-ai/quicksilver/releases/download/qpk-v#{version}/qpk-#{version}-darwin-arm64.tar.gz"
-      sha256 "57a546071dd222ddfb472d8d26d39cca8e0db0967bddac69c0140e7d594d144a"
+      sha256 "06775c4f45a51f908bf1628b83708ae988e584ea4631fc226ef2f106df1c5634"
     end
   end
 
   on_linux do
     on_intel do
       url "https://github.com/quicksilver-ai/quicksilver/releases/download/qpk-v#{version}/qpk-#{version}-linux-x86_64.tar.gz"
-      sha256 "e9d1558915006b471adaa57b927fa400e76ffa0aed75a805da6ac46501240bfc"
+      sha256 "7e8e332d5cb7e6bdf75f0c01f65d4e49765766e7ebd2a81c32af54fda2298d8e"
     end
 
     on_arm do
       url "https://github.com/quicksilver-ai/quicksilver/releases/download/qpk-v#{version}/qpk-#{version}-linux-arm64.tar.gz"
-      sha256 "b08d447f9d1bee1b7dcb3be48331b4742c757dfafb70fb4292a3a98655e934ff"
+      sha256 "677a9cdbda8592d4572de7e8b828482abdac2aa158397a0a4c6326bd2a1f7ff0"
     end
   end
 
@@ -44,8 +44,8 @@ class Qpk < Formula
     <<~EOS
       A script-installed qpk was detected at #{local_qpk}.
       To avoid having two installations on PATH, remove only qpk's own files
-      in ~/.local/bin (~/.local/bin/qpk, ~/.local/bin/quickdevice, and
-      ~/.local/bin/.qpk-generations).
+      in ~/.local/bin (~/.local/bin/qpk, ~/.local/bin/quickdevice,
+      ~/.local/bin/.qpk-generations, and ~/.local/bin/.qpk-install.lock).
     EOS
   end
 
