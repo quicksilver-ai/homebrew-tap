@@ -69,11 +69,12 @@ Run this outside a project. It links `qsrv` into `~/.local/bin`. The [quickserve
 
 ## Upgrade
 
-Name only the formulas that you installed:
+Update Homebrew, then upgrade each formula that you installed. `brew upgrade` stops with an error if it names a formula that is not installed.
 
 ```sh
 brew update
-brew upgrade qpk zeromlx
+brew upgrade qpk
+brew upgrade zeromlx
 ```
 
 Homebrew does not upgrade `qsrv`, because `qpk` installed it. Run this outside a project:
