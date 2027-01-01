@@ -25,6 +25,12 @@ set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 formula="$repo_root/Formula/zeromlx.rb"
+mlx_tag=$(sed -n 's/.*\(mlx-v[0-9][0-9.]*-qs\.[0-9][0-9]*\).*/\1/p' "$formula" | head -n 1)
+if [ -z "$mlx_tag" ]; then
+  echo "FAIL: Formula/zeromlx.rb names no mlx-v<version>-qs.<n> wheel" >&2
+  exit 1
+fi
+mlx_version=$(printf '%s\n' "$mlx_tag" | sed 's/^mlx-v\(.*\)-qs\.\(.*\)$/\1+quicksilver.\2/')
 
 override_url=""
 override_sha=""
@@ -247,8 +253,8 @@ if [ "$ready" -ne 1 ]; then
   exit 1
 fi
 
-grep -Fq "Backend: Quicksilver (mlx 0.33.0+quicksilver.1)" "$serve_log" || {
-  echo "FAIL: missing Quicksilver backend line in serve log" >&2
+grep -Fq "Backend: Quicksilver (mlx $mlx_version)" "$serve_log" || {
+  echo "FAIL: serve log lacks 'Backend: Quicksilver (mlx $mlx_version)' ($mlx_tag in Formula/zeromlx.rb)" >&2
   cat "$serve_log" >&2
   exit 1
 }
