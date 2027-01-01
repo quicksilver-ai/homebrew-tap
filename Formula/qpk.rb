@@ -4,7 +4,7 @@
 class Qpk < Formula
   desc "Quickpack package manager and hardware probe CLI for Quicksilver"
   homepage "https://github.com/quicksilver-ai/quicksilver"
-  version "0.7.4"
+  version "0.7.5"
   license "Apache-2.0"
 
   on_macos do
@@ -12,19 +12,19 @@ class Qpk < Formula
 
     on_arm do
       url "https://github.com/quicksilver-ai/quicksilver/releases/download/qpk-v#{version}/qpk-#{version}-darwin-arm64.tar.gz"
-      sha256 "ca58cae167f7a5ea1957a7ceec57ae2097c5f11227a7d2774aeeb61acbbad49d"
+      sha256 "7ce89a4c712cc09792c30d4c11d9db43fbba4a7b715aa2416efe22d9fc2890fc"
     end
   end
 
   on_linux do
     on_intel do
       url "https://github.com/quicksilver-ai/quicksilver/releases/download/qpk-v#{version}/qpk-#{version}-linux-x86_64.tar.gz"
-      sha256 "08e35e1874941af01140559ab87df0ee931ce7662a8d7a2f3cb0a8a15ba11394"
+      sha256 "5a3c672bf46e448f4291a28dd357bd03b4703164b2526ff8af8ef5ea20e337e6"
     end
 
     on_arm do
       url "https://github.com/quicksilver-ai/quicksilver/releases/download/qpk-v#{version}/qpk-#{version}-linux-arm64.tar.gz"
-      sha256 "77b3f96e44d12171a251bafe14009628aef280b3c9fb78b42d8bdf6c7f432494"
+      sha256 "8b5bcb303c17f282db75f86642012897337f3066d9e0bd1f4eed51ba7ec925a1"
     end
   end
 
