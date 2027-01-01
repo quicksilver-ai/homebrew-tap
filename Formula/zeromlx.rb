@@ -4,9 +4,9 @@
 class Zeromlx < Formula
   desc "0MLX LLM inference server for Apple Silicon (Quicksilver backend)"
   homepage "https://github.com/quicksilver-ai/omlx"
-  url "https://github.com/quicksilver-ai/omlx/archive/fb1a46d6a597d288f6dc938c29f2ce87dbb832b5.tar.gz"
-  version "0.8.10"
-  sha256 "f3cdce0975bf17fcdb84771e5710d4520c345fb8334fea29664e782c5a86569e"
+  url "https://github.com/quicksilver-ai/omlx/archive/cc2308583850ed55cec449f14bfd5ce6e7e14511.tar.gz"
+  version "0.8.11"
+  sha256 "f88b87272ff32a344e9dee59b7bfac9cbd2b6bf3632cd9390217e4aae3a20ae0"
   license "Apache-2.0"
 
   head "https://github.com/quicksilver-ai/omlx.git", branch: "main"
@@ -49,7 +49,7 @@ class Zeromlx < Formula
 
     # Single-owner provisioning: delegate venv creation, hash-pinned pip==26.3.1
     # bootstrap, PEP 517 build backends, hash-pinned runtime dependencies (including
-    # the cp311 mlx-v0.33.0-qs.1 wheel with --no-build-isolation and
+    # the cp311 mlx-v0.33.0-qs.2 wheel with --no-build-isolation and
     # SETUPTOOLS_SCM_PRETEND_VERSION_FOR_MLX_LM), and fail-closed Quicksilver guard
     # directly to packages/omlx/bin/0mlx so qpk and Homebrew cannot drift.
     # Point HOME/XDG_CACHE_HOME inside buildpath because Homebrew's build sandbox
