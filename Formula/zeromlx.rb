@@ -4,9 +4,9 @@
 class Zeromlx < Formula
   desc "0MLX LLM inference server for Apple Silicon (Quicksilver backend)"
   homepage "https://github.com/quicksilver-ai/omlx"
-  url "https://github.com/quicksilver-ai/omlx/archive/cc2308583850ed55cec449f14bfd5ce6e7e14511.tar.gz"
-  version "0.8.11"
-  sha256 "f88b87272ff32a344e9dee59b7bfac9cbd2b6bf3632cd9390217e4aae3a20ae0"
+  url "https://github.com/quicksilver-ai/omlx/archive/a13a8004c71bc2d159c363213650cbd0982e7071.tar.gz"
+  version "0.8.12"
+  sha256 "4128b8f08d328dd9871bd4b8afac1349a44a745db35ca0b6b723e1b583b7fe3e"
   license "Apache-2.0"
 
   head "https://github.com/quicksilver-ai/omlx.git", branch: "main"
